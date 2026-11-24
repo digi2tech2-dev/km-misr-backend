@@ -54,6 +54,9 @@ const normalizePaymentMethod = (value) => String(value || '')
     .toLowerCase().replace(/[\s_-]+/g, '');
 
 const isVodafoneCashMethod = (value) => {
+    if (String(value || '').trim() === 'method-1795511774307-m9kcm') {
+        return true;
+    }
     const normalized = normalizePaymentMethod(value);
     return normalized === 'vodafone'
         || normalized === 'vodafonecash'

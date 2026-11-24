@@ -342,8 +342,25 @@ const approveDeposit = async (depositId, adminId, adminOverrides = {}, auditCont
     } else {
         // Cross-currency: finalCurrency → USD → walletCurrency
         const { getConversionRate } = require('../../services/currencyConverter.service');
-        const fromRate = await getConversionRate(finalCurrency);   // e.g. EGP → 1 USD = 50 EGP  → rate=50
-        const toRate   = await getConversionRate(walletCurrency);  // e.g. SAR → 1 USD = 3.75 SAR → rate=3.75
+        // Use the exchange rate frozen when the deposit request was created.
+        // Admin amount/currency overrides retain the existing live-rate behavior.
+        const useFrozenRate =
+            adminOverrides.amount == null &&
+            !adminOverrides.currency &&
+            finalCurrency === String(existing.currency).toUpperCase();
+
+        const fromRate = useFrozenRate
+            ? Number(existing.exchangeRate)
+            : await getConversionRate(finalCurrency);
+
+        if (!Number.isFinite(fromRate) || fromRate <= 0) {
+            throw new BusinessRuleError(
+                'Invalid deposit exchange rate.',
+                'INVALID_EXCHANGE_RATE'
+            );
+        }
+
+        const toRate = await getConversionRate(walletCurrency);
 
         const amountInUsd = Number((finalAmount / fromRate).toFixed(6));
         walletCreditAmount = Number((amountInUsd * toRate).toFixed(2));

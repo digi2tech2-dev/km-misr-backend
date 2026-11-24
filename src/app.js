@@ -95,7 +95,14 @@ if (config.env !== 'test') {
 
 // ── Static Files ──────────────────────────────────────────────────────────────
 // Serve uploaded files (deposit receipts, etc.) from /uploads
-app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
+app.use('/uploads/products', express.static(path.join(__dirname, '..', 'uploads', 'products'), { fallthrough: true }));
+app.use('/uploads/categories', express.static(path.join(__dirname, '..', 'uploads', 'categories'), { fallthrough: true }));
+app.use('/uploads/payments', express.static(path.join(__dirname, '..', 'uploads', 'payments'), { fallthrough: true }));
+app.use('/uploads/avatars', express.static(path.join(__dirname, '..', 'uploads', 'avatars'), { fallthrough: true }));
+app.use('/uploads/themes', express.static(path.join(__dirname, '..', 'uploads', 'themes'), { fallthrough: true }));
+app.use('/uploads/target-apps', express.static(path.join(__dirname, '..', 'uploads', 'target-apps'), { fallthrough: true }));
+app.use('/uploads/targets', express.static(path.join(__dirname, '..', 'uploads', 'targets'), { fallthrough: true }));
+app.use('/uploads', (_req, res) => res.sendStatus(404));
 
 // ── Passport (OAuth strategies) ───────────────────────────────────────────────
 // Only initialize when Google credentials are configured.
@@ -119,7 +126,14 @@ app.get('/health', (req, res) => {
 const API_PREFIX = '/api';
 // Uploaded media must also work when production hosts proxy only /api to this
 // service. Keep the legacy /uploads URL and expose the same files via /api.
-app.use(`${API_PREFIX}/uploads`, express.static(path.join(__dirname, '..', 'uploads')));
+app.use('/api/uploads/products', express.static(path.join(__dirname, '..', 'uploads', 'products'), { fallthrough: true }));
+app.use('/api/uploads/categories', express.static(path.join(__dirname, '..', 'uploads', 'categories'), { fallthrough: true }));
+app.use('/api/uploads/payments', express.static(path.join(__dirname, '..', 'uploads', 'payments'), { fallthrough: true }));
+app.use('/api/uploads/avatars', express.static(path.join(__dirname, '..', 'uploads', 'avatars'), { fallthrough: true }));
+app.use('/api/uploads/themes', express.static(path.join(__dirname, '..', 'uploads', 'themes'), { fallthrough: true }));
+app.use('/api/uploads/target-apps', express.static(path.join(__dirname, '..', 'uploads', 'target-apps'), { fallthrough: true }));
+app.use('/api/uploads/targets', express.static(path.join(__dirname, '..', 'uploads', 'targets'), { fallthrough: true }));
+app.use('/api/uploads', (_req, res) => res.sendStatus(404));
 
 // Compatibility aliases have their own documented numeric rate-limit envelope.
 app.use(API_PREFIX, (req, res, next) => {
