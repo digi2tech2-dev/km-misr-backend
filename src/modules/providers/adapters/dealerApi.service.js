@@ -24,7 +24,7 @@ const DEALER_DYNAMIC_APPS = Object.freeze([
     }),
     Object.freeze({
         key: 'ibulala',
-        providerKeys: Object.freeze(['ibulala', 'ibulala-chat', 'ibulala chat', 'ibulalachat']),
+        providerKeys: Object.freeze(['ibulala', 'ibulala-chat', 'ibulala chat', 'ibulalachat', 'bulala', 'coin-recharge']),
         product: Object.freeze({
             id: 'ibulala_dynamic_coins',
             name: 'Ibulala Dynamic Coins (Any Amount)',
