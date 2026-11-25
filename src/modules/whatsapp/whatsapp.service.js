@@ -139,6 +139,7 @@ const buildClient = () => {
     }
 
     return new Client({
+        authTimeoutMs: 90000,
         authStrategy: new LocalAuth({
             clientId: process.env.WHATSAPP_CLIENT_ID || 'admin-notifications',
             dataPath: AUTH_DATA_PATH,
@@ -153,11 +154,11 @@ const buildClient = () => {
                 '--no-first-run',
                 '--no-zygote',
                 '--disable-gpu',
-                '--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
+
             ],
         },
         webVersionCache: {
-            type: 'none',
+            type: 'local',
         },
     });
 };
@@ -215,7 +216,7 @@ const initializeWhatsAppClient = async ({ force = false } = {}) => {
             setLastError(err);
             setState(WHATSAPP_STATE.ERROR);
         }
-        console.error('[WhatsApp] initialization failed:', err.message);
+        console.error('[WhatsApp] initialization failed:', err.stack || err.message);
         return getStatus();
     } finally {
         if (operationId === lifecycleOperationId) {
