@@ -493,10 +493,35 @@ const requestPasswordReset = async (email) => {
 
 const resetPassword = async ({ token, password }) => {
     const hashedToken = _hashToken(String(token || ''));
-    const user = await User.findOne({
-        passwordResetToken: hashedToken,
-        passwordResetExpires: { $gt: new Date() },
-    }).select('+password +passwordResetToken +passwordResetExpires');
+    const bcrypt = require('bcryptjs');
+
+    const passwordHash = await bcrypt.hash(password, config.bcrypt.rounds);
+
+    const user = await User.findOneAndUpdate(
+        {
+            passwordResetToken: hashedToken,
+            passwordResetExpires: { $gt: new Date() },
+            deletedAt: null,
+        },
+        {
+            $set: {
+                password: passwordHash,
+                twoFactorOtp: null,
+                twoFactorOtpExpires: null,
+                twoFactorChallengeId: null,
+                twoFactorAttempts: 0,
+                twoFactorLastSentAt: null,
+                profileCompletionToken: null,
+                profileCompletionTokenExpires: null,
+            },
+            $unset: {
+                passwordResetToken: 1,
+                passwordResetExpires: 1,
+            },
+            $inc: { authVersion: 1 },
+        },
+        { new: true }
+    );
 
     if (!user) {
         throw new BusinessRuleError(
@@ -505,10 +530,6 @@ const resetPassword = async ({ token, password }) => {
         );
     }
 
-    user.password = password;
-    user.passwordResetToken = undefined;
-    user.passwordResetExpires = undefined;
-    await user.save();
     return { message: 'Password updated successfully.' };
 };
 

@@ -41,6 +41,8 @@ const isTransactionUnsupportedError = (err) => {
 };
 
 const shouldUseOrderTransactions = () => {
+    if (process.env.NODE_ENV === 'production') return true;
+
     const override = String(process.env.ORDER_CREATION_TRANSACTIONS || '').trim().toLowerCase();
     if (['false', '0', 'off', 'no'].includes(override)) return false;
     if (['true', '1', 'on', 'yes'].includes(override)) return true;
@@ -660,6 +662,7 @@ const _attemptCreateOrder = async (
                 productId: product._id,
                 orderNumber,
                 quantity: qty,
+                billingModeSnapshot: 'quantity_only',
                 basePriceSnapshot: '0',
                 markupPercentageSnapshot: 0,
                 finalPriceCharged: '0',
@@ -1003,7 +1006,8 @@ const _attemptCreateOrder = async (
     } catch (err) {
         await abortTransactionQuietly(session);
 
-        if (session && isTransactionUnsupportedError(err)) {
+        if (session && isTransactionUnsupportedError(err)
+            && process.env.NODE_ENV !== 'production') {
             endSessionQuietly(session);
             console.warn('[Order] MongoDB transactions are unavailable; retrying order creation without a session.');
             return _attemptCreateOrder(
@@ -1058,7 +1062,12 @@ const markOrderAsFailed = async (orderId, auditContext = null) => {
             writeConcern: { w: 'majority' },
         });
     } catch (_sessionErr) {
-        // Standalone MongoDB — transactions unavailable, proceed without session.
+        if (session) await session.endSession();
+
+        if (process.env.NODE_ENV === 'production') {
+            throw _sessionErr;
+        }
+
         session = null;
     }
 
@@ -1075,7 +1084,7 @@ const markOrderAsFailed = async (orderId, auditContext = null) => {
             );
         }
 
-        if (order.refundedAt !== null) {
+        if (order.refunded === true || order.refundedAt != null) {
             throw new BusinessRuleError(
                 'A refund has already been issued for this order.',
                 'ALREADY_REFUNDED'
@@ -1238,7 +1247,12 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
             writeConcern: { w: 'majority' },
         });
     } catch (_sessionErr) {
-        // Standalone MongoDB — transactions unavailable, proceed without session.
+        if (session) await session.endSession();
+
+        if (process.env.NODE_ENV === 'production') {
+            throw _sessionErr;
+        }
+
         session = null;
     }
 
@@ -1247,6 +1261,16 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
             ? await Order.findById(orderId).session(session)
             : await Order.findById(orderId);
         if (!order) throw new NotFoundError('Order');
+
+        if (
+            auditContext?.expectedStatus &&
+            order.status !== auditContext.expectedStatus
+        ) {
+            throw new BusinessRuleError(
+                'Order status changed before refund.',
+                'ORDER_STATE_CHANGED'
+            );
+        }
 
         // ── Idempotency guard ────────────────────────────────────────────────
         if (order.refunded === true) {
@@ -1261,12 +1285,18 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
 
         // ── Quantity-Only Billing: quantity refund instead of wallet ──────
         const isQuantityOnlyCandidate = chargedAmount <= 0 && order.quantity > 0;
-        const refundUserGroup = isQuantityOnlyCandidate
+        const isQuantityOnlySnapshot =
+            order.billingModeSnapshot === 'quantity_only';
+
+        const refundUserGroup = !isQuantityOnlySnapshot && isQuantityOnlyCandidate
             ? await Group.findById(
                   (await User.findById(order.userId).select('groupId').session(session || null))?.groupId
               ).select('billingMode').session(session || null)
             : null;
-        const isQuantityOnlyRefund = refundUserGroup?.billingMode === 'quantity_only';
+
+        const isQuantityOnlyRefund =
+            isQuantityOnlySnapshot ||
+            refundUserGroup?.billingMode === 'quantity_only';
 
         if (chargedAmount <= 0 && !isQuantityOnlyRefund) {
             throw new BusinessRuleError(
@@ -1304,12 +1334,29 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
 
         if (isQuantityOnlyRefund) {
             // Quantity refund: decrement quantityUsed by the appropriate amount
-            const qtyToReturn = isPartial ? remainsCount : order.quantity;
-            const decOp = { $inc: { quantityUsed: -qtyToReturn } };
-            if (session) {
-                await User.findByIdAndUpdate(order.userId, decOp, { session });
-            } else {
-                await User.findByIdAndUpdate(order.userId, decOp);
+            const qtyToReturn = isPartial ? remainsCount : Number(order.quantity);
+
+            if (!Number.isSafeInteger(qtyToReturn) || qtyToReturn <= 0) {
+                throw new BusinessRuleError(
+                    'Invalid quantity refund amount.',
+                    'INVALID_REFUND_QUANTITY'
+                );
+            }
+
+            const quotaUpdated = await User.findOneAndUpdate(
+                {
+                    _id: order.userId,
+                    quantityUsed: { $gte: qtyToReturn },
+                },
+                { $inc: { quantityUsed: -qtyToReturn } },
+                session ? { session, new: true } : { new: true }
+            );
+
+            if (!quotaUpdated) {
+                throw new BusinessRuleError(
+                    'Quantity quota cannot be reconciled safely.',
+                    'QUOTA_RECONCILIATION_REQUIRED'
+                );
             }
         } else {
             // ── Atomic wallet refund ─────────────────────────────────────────

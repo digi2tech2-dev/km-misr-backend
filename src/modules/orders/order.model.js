@@ -136,6 +136,13 @@ const orderSchema = new mongoose.Schema(
 
         // ── Financial Split Tracking ─────────────────────────────────────────
 
+        billingModeSnapshot: {
+            type: String,
+            enum: ['quantity_only'],
+            default: null,
+            immutable: true,
+        },
+
         walletDeducted: {
             type: Number,
             required: true,
@@ -284,6 +291,8 @@ const orderSchema = new mongoose.Schema(
          * Mapped to ORDER_STATUS separately.
          */
         dealerSaleAttemptedAt: { type: Date, default: null },
+        providerPlacementAttemptedAt: { type: Date, default: null },
+
 
         providerStatus: {
             type: String,

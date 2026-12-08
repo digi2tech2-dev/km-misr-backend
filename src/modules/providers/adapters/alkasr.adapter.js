@@ -92,8 +92,10 @@ const _normaliseAlkasrStatus = (alkasrStatus) => {
         case 'cancelled':
         case 'canceled':
         case 'cancel':
-        default:
             return 'Cancelled';
+
+        default:
+            return 'Pending';
     }
 };
 
@@ -205,7 +207,31 @@ class AlkasrVipAdapter extends BaseProviderAdapter {
         const productId = params.productId ?? params.externalProductId;
         const amount = params.amount ?? params.quantity;
         const playerId = extractTargetId(params);
-        const orderUuid = crypto.randomUUID();
+        const reference = String(params.referenceId ?? '').trim();
+
+        let orderUuid;
+
+        if (reference) {
+            const bytes = crypto.createHash('sha256')
+                .update('km:alkasr:' + reference)
+                .digest()
+                .subarray(0, 16);
+
+            bytes[6] = (bytes[6] & 0x0f) | 0x40;
+            bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+            const hex = bytes.toString('hex');
+
+            orderUuid = [
+                hex.slice(0, 8),
+                hex.slice(8, 12),
+                hex.slice(12, 16),
+                hex.slice(16, 20),
+                hex.slice(20),
+            ].join('-');
+        } else {
+            orderUuid = crypto.randomUUID();
+        }
 
         if (!playerId) {
             return {
@@ -261,11 +287,11 @@ class AlkasrVipAdapter extends BaseProviderAdapter {
 
             if (!providerOrderId) {
                 return {
-                    success: false,
+                    success: true,
                     providerOrderId: null,
-                    providerStatus: 'Cancelled',
-                    rawResponse: data,
-                    errorMessage: 'AlkasrVip returned no order id',
+                    providerStatus: 'PLACEMENT_UNCERTAIN',
+                    rawResponse: { placement: 'uncertain', reason: 'missing_order_id' },
+                    errorMessage: null,
                 };
             }
 
@@ -279,11 +305,11 @@ class AlkasrVipAdapter extends BaseProviderAdapter {
 
         } catch (err) {
             return {
-                success: false,
+                success: true,
                 providerOrderId: null,
-                providerStatus: 'Cancelled',
-                rawResponse: err.providerBody ?? { message: err.message },
-                errorMessage: err.message,
+                providerStatus: 'PLACEMENT_UNCERTAIN',
+                rawResponse: { placement: 'uncertain', reason: 'request_failed' },
+                errorMessage: null,
             };
         }
     }

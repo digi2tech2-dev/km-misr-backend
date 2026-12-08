@@ -119,7 +119,7 @@ const _createTransactionRecord = async ({
  * @returns {{ walletDeducted: number, creditUsedAmount: number, transaction: WalletTransaction }}
  */
 const debitWalletAtomic = async ({ userId, amount, reference = null, description = '', session }) => {
-    if (amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0) {
         throw new BusinessRuleError('Debit amount must be greater than zero.', 'INVALID_AMOUNT');
     }
 
@@ -206,30 +206,33 @@ const debitWalletAtomic = async ({ userId, amount, reference = null, description
  * @returns {{ transaction: WalletTransaction }}
  */
 const forcedDebitWallet = async ({ userId, amount, reference = null, description = '', session }) => {
-    if (amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0) {
         throw new BusinessRuleError('Debit amount must be greater than zero.', 'INVALID_AMOUNT');
     }
 
-    const user = session
-        ? await User.findById(userId).session(session)
-        : await User.findById(userId);
+    const user = await User.findOneAndUpdate(
+        { _id: userId },
+        [
+            {
+                $set: {
+                    walletBalance: roundMoneyExpression({
+                        $subtract: ['$walletBalance', amount]
+                    }),
+                },
+            },
+            {
+                $set: {
+                    creditUsed: creditUsedExpressionForBalance('$walletBalance'),
+                },
+            },
+        ],
+        { new: false, ...(session ? { session } : {}) }
+    );
+
     if (!user) throw new NotFoundError('User');
 
     const balanceBefore = Number(user.walletBalance) || 0;
-    const balanceAfter  = safeRound(balanceBefore - amount);
-    const creditUsedAfter = recalculateCreditUsed(balanceAfter, user.creditLimit);
-
-    const updateOpts = session ? { session } : {};
-    await User.updateOne(
-        { _id: userId },
-        {
-            $set: {
-                walletBalance: balanceAfter,
-                creditUsed: creditUsedAfter,
-            },
-        },
-        updateOpts
-    );
+    const balanceAfter = safeRound(balanceBefore - amount);
 
     const transaction = await _createTransactionRecord({
         userId,
@@ -324,7 +327,7 @@ const creditWalletDirect = async ({
     session,
     testHooks = {},
 }) => {
-    if (amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0) {
         throw new BusinessRuleError('Credit amount must be greater than zero.', 'INVALID_AMOUNT');
     }
 

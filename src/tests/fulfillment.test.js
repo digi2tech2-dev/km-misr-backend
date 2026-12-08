@@ -330,6 +330,7 @@ describe('[3] refundFailedOrder -- idempotency', () => {
 
     it('first call credits wallet and sets refunded=true', async () => {
         const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
             walletDeducted: 80,
             creditUsedAmount: 0,
             totalPrice: 80,
@@ -348,8 +349,65 @@ describe('[3] refundFailedOrder -- idempotency', () => {
         expect(freshCustomer.walletBalance).toBe(walletBefore + 80);
     });
 
+    it('concurrent automatic refunds credit the wallet exactly once', async () => {
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+        });
+        const before = (await User.findById(customer._id)).walletBalance;
+
+        const results = await Promise.all([
+            refundFailedOrder(order),
+            refundFailedOrder(order),
+            refundFailedOrder(order),
+        ]);
+
+        expect(results.filter(Boolean)).toHaveLength(1);
+
+        const fresh = await User.findById(customer._id);
+        expect(fresh.walletBalance).toBe(before + 50);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(1);
+
+        expect((await Order.findById(order._id)).refunded).toBe(true);
+    });
+
+    it('rolls back refund flag and balance when ledger creation fails', async () => {
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+        });
+        const before = (await User.findById(customer._id)).walletBalance;
+
+        const spy = jest.spyOn(WalletTransaction, 'create')
+            .mockRejectedValueOnce(new Error('Simulated ledger failure'));
+
+        try {
+            await expect(refundFailedOrder(order))
+                .rejects.toThrow('Simulated ledger failure');
+        } finally {
+            spy.mockRestore();
+        }
+
+        expect((await Order.findById(order._id)).refunded).toBe(false);
+        expect((await User.findById(customer._id)).walletBalance).toBe(before);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+
+        await expect(refundFailedOrder(order)).resolves.toBe(true);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(before + 50);
+    });
+
     it('second call returns false (no double-credit)', async () => {
-        const order = await makeOrderDoc(customer._id);
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+        });
 
         await refundFailedOrder(order);
         const secondResult = await refundFailedOrder(order);
@@ -358,7 +416,9 @@ describe('[3] refundFailedOrder -- idempotency', () => {
     });
 
     it('creates exactly one REFUND WalletTransaction', async () => {
-        const order = await makeOrderDoc(customer._id);
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+        });
 
         await refundFailedOrder(order);
         await refundFailedOrder(order); // second attempt -- no-op
@@ -369,6 +429,33 @@ describe('[3] refundFailedOrder -- idempotency', () => {
         });
         expect(txns.length).toBe(1);
     });
+
+    it.each([
+        ORDER_STATUS.COMPLETED,
+        ORDER_STATUS.PROCESSING,
+    ])('blocks automatic refund for status %s', async (status) => {
+        const order = await makeOrderDoc(customer._id, {
+            status,
+        });
+
+        const before = (await User.findById(customer._id)).walletBalance;
+
+        expect(await refundFailedOrder(order)).toBe(false);
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(status);
+        expect(fresh.refunded).toBe(false);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(before);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+    });
+
 });
 
 // ============================================================================
@@ -427,7 +514,7 @@ describe('[4] processOrderStatusResult', () => {
         expect(fresh.retryCount).toBe(3);
     });
 
-    it(`Pending at retry limit (${MAX_RETRY_COUNT}) -> FAILED + refund`, async () => {
+    it(`Pending at retry limit (${MAX_RETRY_COUNT}) -> MANUAL_REVIEW without refund`, async () => {
         const order = await makeOrderDoc(customer._id, { retryCount: MAX_RETRY_COUNT - 1 });
 
         const result = await processOrderStatusResult(order, {
@@ -436,10 +523,10 @@ describe('[4] processOrderStatusResult', () => {
             rawResponse: { status: 'Pending' },
         });
 
-        expect(result.action).toBe('failed');
+        expect(result.action).toBe('manual-review');
         const fresh = await Order.findById(order._id);
-        expect(fresh.status).toBe(ORDER_STATUS.FAILED);
-        expect(fresh.refunded).toBe(true);
+        expect(fresh.status).toBe(ORDER_STATUS.MANUAL_REVIEW);
+        expect(fresh.refunded).toBe(false);
     });
 
     it('skips order that is not PROCESSING', async () => {
@@ -696,5 +783,472 @@ describe('[6] createOrder -- AUTOMATIC executionType', () => {
         // Wallet debited only once
         const freshCustomer = await User.findById(customer._id);
         expect(freshCustomer.walletBalance).toBe(950);
+    });
+});
+
+
+describe('Uncertain placement financial safety', () => {
+    it('uncertain placement preserves the original debit', async () => {
+        const { customer } = await createCustomerWithGroup(
+            { walletBalance: 200, creditLimit: 0 },
+            { percentage: 0 }
+        );
+
+        const order = await makeOrderDoc(customer._id);
+
+        const provider = makeMockProvider({
+            placeOrder: jest.fn().mockResolvedValue({
+                success: true,
+                providerOrderId: null,
+                providerStatus: 'PLACEMENT_UNCERTAIN',
+                rawResponse: { placement: 'uncertain' },
+                errorMessage: null,
+            }),
+        });
+
+        const before = (await User.findById(customer._id)).walletBalance;
+
+        await executeOrder(order._id, provider);
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(ORDER_STATUS.PROCESSING);
+        expect(fresh.providerStatus).toBe('PLACEMENT_UNCERTAIN');
+        expect(fresh.refunded).toBe(false);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(before);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+
+        expect(provider.placeOrder).toHaveBeenCalledTimes(1);
+    });
+});
+
+
+describe("Admin completion financial safety", () => {
+    const { completeOrder } = require(
+        '../modules/admin/admin.orders.service'
+    );
+
+    const prepareRefundedOrder = async () => {
+        const { customer } = await createCustomerWithGroup(
+            { walletBalance: 170, creditLimit: 0 },
+            { percentage: 0 }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.PARTIAL,
+            chargedAmount: 50,
+            walletDeducted: 50,
+            refunded: true,
+            refundedAt: new Date(),
+        });
+
+        await WalletTransaction.create([
+            {
+                userId: customer._id,
+                reference: order._id,
+                type: 'DEBIT',
+                amount: 50,
+                balanceBefore: 200,
+                balanceAfter: 150,
+                status: 'COMPLETED',
+            },
+            {
+                userId: customer._id,
+                reference: order._id,
+                type: 'REFUND',
+                amount: 20,
+                balanceBefore: 150,
+                balanceAfter: 170,
+                status: 'COMPLETED',
+            },
+        ]);
+
+        return { customer, order };
+    };
+
+    it('re-deducts only the actual partial refund', async () => {
+        const { customer, order } = await prepareRefundedOrder();
+
+        await completeOrder(
+            order._id,
+            new mongoose.Types.ObjectId()
+        );
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(150);
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(ORDER_STATUS.COMPLETED);
+        expect(fresh.refunded).toBe(false);
+    });
+
+    it('concurrent completion cannot debit twice', async () => {
+        const { customer, order } = await prepareRefundedOrder();
+        const adminId = new mongoose.Types.ObjectId();
+
+        const results = await Promise.allSettled([
+            completeOrder(order._id, adminId),
+            completeOrder(order._id, adminId),
+        ]);
+
+        expect(results.filter(r => r.status === 'fulfilled'))
+            .toHaveLength(1);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(150);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'DEBIT',
+        })).toBe(2);
+    });
+
+    it('rolls back completion if ledger creation fails', async () => {
+        const { customer, order } = await prepareRefundedOrder();
+
+        const spy = jest.spyOn(WalletTransaction, 'create')
+            .mockRejectedValueOnce(new Error('Ledger failure'));
+
+        try {
+            await expect(completeOrder(
+                order._id,
+                new mongoose.Types.ObjectId()
+            )).rejects.toThrow('Ledger failure');
+        } finally {
+            spy.mockRestore();
+        }
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(ORDER_STATUS.PARTIAL);
+        expect(fresh.refunded).toBe(true);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(170);
+    });
+});
+
+
+describe("Provider dispatch concurrency", () => {
+    it('dispatches a concurrent order only once', async () => {
+        const { customer } = await createCustomerWithGroup(
+            { walletBalance: 200 },
+            { percentage: 0 }
+        );
+
+        const order = await makeOrderDoc(customer._id);
+
+        const provider = makeMockProvider({
+            placeOrder: jest.fn().mockImplementation(async () => {
+                await new Promise(resolve => setTimeout(resolve, 30));
+
+                return {
+                    success: true,
+                    providerOrderId: 'dispatch-test-1',
+                    providerStatus: 'Pending',
+                    rawResponse: {},
+                    errorMessage: null,
+                };
+            }),
+        });
+
+        await Promise.all([
+            executeOrder(order._id, provider),
+            executeOrder(order._id, provider),
+            executeOrder(order._id, provider),
+        ]);
+
+        expect(provider.placeOrder).toHaveBeenCalledTimes(1);
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.providerOrderId).toBe('dispatch-test-1');
+        expect(fresh.providerPlacementAttemptedAt).toBeTruthy();
+        expect(fresh.refunded).toBe(false);
+    });
+
+    it('does not resend an uncertain placement', async () => {
+        const { customer } = await createCustomerWithGroup(
+            { walletBalance: 200 },
+            { percentage: 0 }
+        );
+
+        const order = await makeOrderDoc(customer._id);
+
+        const provider = makeMockProvider({
+            placeOrder: jest.fn().mockResolvedValue({
+                success: true,
+                providerOrderId: null,
+                providerStatus: 'PLACEMENT_UNCERTAIN',
+                rawResponse: {},
+                errorMessage: null,
+            }),
+        });
+
+        await executeOrder(order._id, provider);
+        await executeOrder(order._id, provider);
+        await executeOrder(order._id, provider);
+
+        expect(provider.placeOrder).toHaveBeenCalledTimes(1);
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.refunded).toBe(false);
+        expect(fresh.providerStatus).toBe('PLACEMENT_UNCERTAIN');
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(200);
+    });
+});
+
+
+describe('Abandoned dispatch recovery', () => {
+    it('moves stale dispatch to manual review without refund or resend', async () => {
+        const { customer } = await createCustomerWithGroup(
+            { walletBalance: 200 },
+            { percentage: 0 }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            providerPlacementAttemptedAt:
+                new Date(Date.now() - 31 * 60 * 1000),
+            providerOrderId: null,
+            providerStatus: null,
+        });
+
+        const provider = makeMockProvider();
+
+        await pollProcessingOrders(provider);
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(ORDER_STATUS.MANUAL_REVIEW);
+        expect(fresh.refunded).toBe(false);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(200);
+
+        expect(provider.placeOrder).not.toHaveBeenCalled();
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+    });
+});
+
+
+describe('Provider status race safety', () => {
+    it('ignores a late cancellation after admin completion', async () => {
+        const { customer } = await createCustomerWithGroup(
+            { walletBalance: 200 },
+            { percentage: 0 }
+        );
+
+        const order = await makeOrderDoc(customer._id);
+
+        await Order.findByIdAndUpdate(order._id, {
+            $set: { status: ORDER_STATUS.COMPLETED },
+        });
+
+        const result = await processOrderStatusResult(order, {
+            providerOrderId: 'late-result',
+            providerStatus: 'Cancelled',
+            rawResponse: {},
+        });
+
+        expect(result.action).toBe('skipped');
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(ORDER_STATUS.COMPLETED);
+        expect(fresh.refunded).toBe(false);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(200);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+    });
+
+    it.each([
+        {},
+        { remains: 0 },
+        { remains: -1 },
+        { remains: 999999 },
+        { remains: 'invalid' },
+    ])('rejects invalid partial refund data: %j', async (rawResponse) => {
+        const { customer } = await createCustomerWithGroup(
+            { walletBalance: 200 },
+            { percentage: 0 }
+        );
+
+        const order = await makeOrderDoc(customer._id);
+
+        const result = await processOrderStatusResult(order, {
+            providerOrderId: 'partial-test',
+            providerStatus: 'Partial',
+            rawResponse,
+        });
+
+        expect(result.action).toBe('manual-review');
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(ORDER_STATUS.MANUAL_REVIEW);
+        expect(fresh.refunded).toBe(false);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(200);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+    });
+});
+
+
+describe('Quantity-only automatic refund safety', () => {
+    it('returns quota exactly once without crediting wallet', async () => {
+        const { customer } = await createCustomerWithGroup(
+            {
+                walletBalance: 200,
+                quantityLimit: 100,
+                quantityUsed: 30,
+            },
+            { billingMode: 'quantity_only' }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+            billingModeSnapshot: 'quantity_only',
+            quantity: 10,
+            chargedAmount: 0,
+            walletDeducted: 0,
+            creditUsedAmount: 0,
+        });
+
+        const results = await Promise.all([
+            refundFailedOrder(order),
+            refundFailedOrder(order),
+            refundFailedOrder(order),
+        ]);
+
+        expect(results.filter(Boolean)).toHaveLength(1);
+
+        const fresh = await User.findById(customer._id);
+
+        expect(fresh.quantityUsed).toBe(20);
+        expect(fresh.walletBalance).toBe(200);
+
+        expect((await Order.findById(order._id)).refunded)
+            .toBe(true);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+    });
+
+    it('rolls back refund when quota cannot be reconciled', async () => {
+        const { customer } = await createCustomerWithGroup(
+            {
+                walletBalance: 200,
+                quantityLimit: 100,
+                quantityUsed: 3,
+            },
+            { billingMode: 'quantity_only' }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+            billingModeSnapshot: 'quantity_only',
+            quantity: 10,
+            chargedAmount: 0,
+            walletDeducted: 0,
+            creditUsedAmount: 0,
+        });
+
+        await expect(refundFailedOrder(order))
+            .rejects.toThrow('QUOTA_RECONCILIATION_REQUIRED');
+
+        expect((await Order.findById(order._id)).refunded)
+            .toBe(false);
+
+        const fresh = await User.findById(customer._id);
+
+        expect(fresh.quantityUsed).toBe(3);
+        expect(fresh.walletBalance).toBe(200);
+    });
+});
+
+
+describe('Quantity-only manual refund safety', () => {
+    const { processOrderRefund } = require(
+        '../modules/orders/order.service'
+    );
+
+    it('returns quota once without crediting wallet', async () => {
+        const { customer } = await createCustomerWithGroup(
+            {
+                walletBalance: 200,
+                quantityLimit: 100,
+                quantityUsed: 30,
+            },
+            { billingMode: 'quantity_only' }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+            billingModeSnapshot: 'quantity_only',
+            quantity: 10,
+            chargedAmount: 0,
+            walletDeducted: 0,
+        });
+
+        await processOrderRefund(order._id, 0);
+
+        const fresh = await User.findById(customer._id);
+
+        expect(fresh.quantityUsed).toBe(20);
+        expect(fresh.walletBalance).toBe(200);
+        expect((await Order.findById(order._id)).refunded).toBe(true);
+    });
+
+    it('never allows quota to become negative', async () => {
+        const { customer } = await createCustomerWithGroup(
+            {
+                walletBalance: 200,
+                quantityLimit: 100,
+                quantityUsed: 3,
+            },
+            { billingMode: 'quantity_only' }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+            billingModeSnapshot: 'quantity_only',
+            quantity: 10,
+            chargedAmount: 0,
+            walletDeducted: 0,
+        });
+
+        await expect(processOrderRefund(order._id, 0))
+            .rejects.toMatchObject({
+                code: 'QUOTA_RECONCILIATION_REQUIRED',
+            });
+
+        expect((await User.findById(customer._id)).quantityUsed).toBe(3);
+        expect((await Order.findById(order._id)).refunded).toBe(false);
     });
 });

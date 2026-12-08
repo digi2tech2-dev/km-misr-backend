@@ -230,7 +230,7 @@ describe('[2] TorosfonAdapter — placeOrder()', () => {
         expect(result.errorMessage).toMatch(/no order id/i);
     });
 
-    it('returns success=false on network error (never throws)', async () => {
+    it('keeps placement uncertain on network error (never throws)', async () => {
         const { adapter, client } = makeTorosAdapter();
         const networkErr = new Error('ECONNREFUSED');
         networkErr.providerBody = null;
@@ -406,22 +406,38 @@ describe('[5] AlkasrVipAdapter — placeOrder()', () => {
         expect(result.providerOrderId).toBeNull();
     });
 
-    it('returns success=false when order_id is absent from response', async () => {
+    it('keeps placement uncertain when order_id is absent', async () => {
         const { adapter, client } = makeAlkasrAdapter();
         client.get.mockResolvedValueOnce({ data: { status: 'wait' } });   // no order_id
         const result = await adapter.placeOrder({ productId: 'A1', amount: 1, playerId: 'uid999' });
-        expect(result.success).toBe(false);
-        expect(result.errorMessage).toMatch(/no order id/i);
+        expect(result).toMatchObject({
+            success: true,
+            providerOrderId: null,
+            providerStatus: 'PLACEMENT_UNCERTAIN',
+            rawResponse: {
+                placement: 'uncertain',
+                reason: 'missing_order_id',
+            },
+            errorMessage: null,
+        });
     });
 
-    it('returns success=false on network error (never throws)', async () => {
+    it('keeps placement uncertain on network error (never throws)', async () => {
         const { adapter, client } = makeAlkasrAdapter();
         const err = new Error('Timeout');
         err.providerBody = null;
         client.get.mockRejectedValueOnce(err);
         const result = await adapter.placeOrder({ productId: 'A1', amount: 1, playerId: 'uid999' });
-        expect(result.success).toBe(false);
-        expect(result.errorMessage).toMatch(/Timeout/);
+        expect(result).toMatchObject({
+            success: true,
+            providerOrderId: null,
+            providerStatus: 'PLACEMENT_UNCERTAIN',
+            rawResponse: {
+                placement: 'uncertain',
+                reason: 'request_failed',
+            },
+            errorMessage: null,
+        });
     });
 
     it('sends correct GET params to /client/api/newOrder/{productId}/params', async () => {
@@ -772,5 +788,42 @@ describe('[9] getBalance()', () => {
         const result = await adapter.getBalance();
         expect(result).toEqual(info);
         expect(client.get).toHaveBeenCalledWith('/client/api/profile');
+    });
+});
+
+
+describe('Alkasr stable order reference', () => {
+    it('generates a stable UUID for the same reference', async () => {
+        const { adapter, client } = makeAlkasrAdapter();
+
+        client.get.mockResolvedValue({
+            data: { order_id: 1001, status: 'wait' },
+        });
+
+        const params = {
+            productId: 'A1',
+            amount: 1,
+            playerId: 'uid999',
+            referenceId: 'ORDER-TEST-001',
+        };
+
+        await adapter.placeOrder(params);
+        await adapter.placeOrder(params);
+
+        await adapter.placeOrder({
+            ...params,
+            referenceId: 'ORDER-TEST-002',
+        });
+
+        const ids = client.get.mock.calls.map(
+            call => call[1].params.order_uuid
+        );
+
+        expect(ids[0]).toBe(ids[1]);
+        expect(ids[0]).not.toBe(ids[2]);
+
+        expect(ids[0]).toMatch(
+            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+        );
     });
 });
