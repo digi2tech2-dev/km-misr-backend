@@ -130,7 +130,11 @@ router.post('/register', authLimiter, registerValidation, validate, authControll
  * @access Public
  */
 router.post('/login', authLimiter, loginValidation, validate, authController.login);
-router.post('/refresh', authLimiter, authController.refresh);
+const { protect: protectSession, protectOrigin, csrf } = require('./session.http');
+router.post('/csrf', authLimiter, protectOrigin, csrf);
+router.post('/refresh', authLimiter, protectSession, authController.refresh);
+router.post('/logout', protectSession, authController.logout);
+router.post('/google/result', authLimiter, protectOrigin, authController.oauthResult);
 
 // ─── Email Verification ───────────────────────────────────────────────────────
 
@@ -258,7 +262,7 @@ router.post('/2fa/disable', authenticate, disable2FAValidation, validate, authCo
  * @desc   Exchange a 2FA temp token + email OTP code for a full auth JWT
  * @access Public (uses temp token in body, not Bearer header)
  */
-router.post('/verify-2fa', authLimiter, verify2FAValidation, validate, authController.verify2FA);
+router.post('/verify-2fa', authLimiter, protectOrigin, verify2FAValidation, validate, authController.verify2FA);
 
 const authorize = require('../../shared/middlewares/authorize');
 const catchAsync = require('../../shared/utils/catchAsync');
@@ -266,7 +270,7 @@ const { AdminSession, deviceLabel } = require('./adminSession');
 const adminOnly = [authenticate, authorize('ADMIN', 'SUPERVISOR')];
 
 router.get('/sessions', ...adminOnly, catchAsync(async (req, res) => {
-    const sessions = await AdminSession.find({ userId: req.user._id, expiresAt: { $gt: new Date() } })
+    const sessions = await AdminSession.find({ userId: req.user._id, expiresAt: { $gt: new Date() }, revokedAt: null })
         .sort({ lastActive: -1 }).lean();
     res.set('Cache-Control', 'no-store').json({ success: true, data: sessions.map(session => ({
         id: String(session._id),

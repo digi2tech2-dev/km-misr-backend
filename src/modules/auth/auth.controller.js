@@ -20,6 +20,7 @@ const { verifyNativeGoogleIdToken } = require('./nativeGoogle.service');
 const { sendSuccess, sendCreated } = require('../../shared/utils/apiResponse');
 const catchAsync = require('../../shared/utils/catchAsync');
 const config = require('../../config/config');
+const sessionHttp = require('./session.http');
 
 // ─── Email / Password ─────────────────────────────────────────────────────────
 
@@ -50,7 +51,7 @@ const register = catchAsync(async (req, res) => {
 const login = catchAsync(async (req, res) => {
     const { email, password } = req.body;
     const result = await authService.login({ email, password }, req.get('user-agent'));
-    sendSuccess(res, result, 'Logged in successfully.');
+    sendSuccess(res, sessionHttp.attach(res, result), 'Logged in successfully.');
 });
 
 // ─── Email Verification ───────────────────────────────────────────────────────
@@ -97,13 +98,21 @@ const resetPassword = catchAsync(async (req, res) => {
     sendSuccess(res, null, result.message);
 });
 
-const refresh = (_req, res) => {
-    return res.status(401).json({
-        success: false,
-        code: 'REFRESH_NOT_SUPPORTED',
-        message: 'Session refresh is not supported by this stateless JWT backend. Please log in again.',
-    });
-};
+const refresh = catchAsync(async (req, res) => {
+    const requestId = req.get('x-km-refresh-id');
+    if (!/^[a-f0-9]{64}$/.test(requestId || '')) return res.status(400).json({ success: false, message: 'Invalid refresh request.' });
+    const result = await sessionHttp.sessions.rotate(sessionHttp.cookie(req), requestId);
+    sendSuccess(res, sessionHttp.attach(res, result));
+});
+const logout = catchAsync(async (req, res) => {
+    await sessionHttp.sessions.revoke(sessionHttp.cookie(req));
+    await sessionHttp.sessions.revokeAccess(String(req.get('authorization') || '').replace(/^Bearer /, ''));
+    sessionHttp.clear(res);
+    res.sendStatus(204);
+});
+const oauthResult = catchAsync(async (req, res) => {
+    sendSuccess(res, await sessionHttp.consumeOAuth(req, res));
+});
 
 // ─── Google OAuth ─────────────────────────────────────────────────────────────
 
@@ -125,39 +134,15 @@ const googleCallback = catchAsync(async (req, res) => {
         .replace(/\/email-verified.*$/, '')   // strip path, keep origin
         .replace(/\/+$/, '');                  // strip trailing slashes
 
-    if (result.requires2FA) {
-        const params = new URLSearchParams({
-            status: 'TWO_FACTOR_REQUIRED',
-            tempToken: result.tempToken,
-            email: result.email || '',
-        });
-        return res.redirect(`${frontendBase}/auth?${params.toString()}`);
-    }
-
-    if (result.status === 'PROFILE_COMPLETION_REQUIRED') {
-        const params = new URLSearchParams({
-            status: 'PROFILE_COMPLETION_REQUIRED',
-            completionToken: result.completionToken,
-            country: result.user?.country || '',
-            currency: result.user?.currency || '',
-        });
-        return res.redirect(`${frontendBase}/auth?${params.toString()}`);
-    }
-
-    // If admin not yet approved — redirect frontend can show "pending" message
-    if (!result.token) {
-        return res.redirect(`${frontendBase}/auth?status=pending`);
-    }
-
-    // Redirect with JWT in query param so the SPA can capture it.
-    // FE loginWithGoogle() reads ?token= from window.location.search.
-    res.redirect(`${frontendBase}/auth?status=LOGIN_COMPLETE&token=${result.token}`);
+    await sessionHttp.stageOAuth(res, result);
+    res.set('Cache-Control', 'no-store');
+    res.redirect(`${frontendBase}/auth?status=OAUTH_READY`);
 });
 
 const completeGoogleProfile = catchAsync(async (req, res) => {
     const { completionToken, country, currency, phone } = req.body;
     const result = await authService.completeGoogleProfile({ completionToken, country, currency, phone }, req.get('user-agent'));
-    sendSuccess(res, result, 'Profile completed successfully.');
+    sendSuccess(res, sessionHttp.attach(res, result), 'Profile completed successfully.');
 });
 
 const nativeGoogleLogin = catchAsync(async (req, res) => {
@@ -167,7 +152,7 @@ const nativeGoogleLogin = catchAsync(async (req, res) => {
         referralCode: req.body.referralCode || req.body.refCode || req.body.ref || req.body.inviteCode,
     });
     const result = await authService.loginWithGoogle(user, req.get('user-agent'));
-    sendSuccess(res, result, 'Google sign-in completed.');
+    sendSuccess(res, sessionHttp.attach(res, result), 'Google sign-in completed.');
 });
 
 // ─── Two-Factor Authentication ────────────────────────────────────────────────
@@ -208,13 +193,15 @@ const disable2FA = catchAsync(async (req, res) => {
 const verify2FA = catchAsync(async (req, res) => {
     const { tempToken, code } = req.body;
     const result = await authService.verify2FA(tempToken, code, req.get('user-agent'));
-    sendSuccess(res, result, 'Logged in successfully.');
+    sendSuccess(res, sessionHttp.attach(res, result), 'Logged in successfully.');
 });
 
 module.exports = {
     register,
     login,
     refresh,
+    logout,
+    oauthResult,
     verifyEmail,
     resendVerification,
     requestPasswordReset,

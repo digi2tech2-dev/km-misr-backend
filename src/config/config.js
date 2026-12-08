@@ -37,7 +37,7 @@ const config = {
 
     jwt: {
         secret: process.env.JWT_SECRET,
-        expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+        expiresIn: '15m',
     },
 
     bcrypt: {
@@ -80,7 +80,7 @@ const config = {
 
     // ── CORS ────────────────────────────────────────────────────────────────────
     cors: {
-        allowedOrigins: process.env.ALLOWED_ORIGINS || 'http://localhost:5173',
+        allowedOrigins: process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:3000',
     },
 
     // ── Receipt Analyzer (anti-fraud checks for deposit receipts) ──────────────

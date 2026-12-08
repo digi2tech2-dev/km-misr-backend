@@ -70,10 +70,11 @@ const authenticate = catchAsync(async (req, res, next) => {
     }
 
     // 5. Attach to request
-    if (['ADMIN', 'SUPERVISOR'].includes(currentUser.role)) {
+    if (decoded.sessionVersion === 1 || ['ADMIN', 'SUPERVISOR'].includes(currentUser.role)) {
         await require('../../modules/auth/adminSession').requireSession(currentUser._id, decoded.sid);
         req.adminSessionId = decoded.sid;
     }
+    req.sessionId = decoded.sid;
     req.user = currentUser;
     req.profileCompletionOnly = Boolean(currentUser.profileCompletionRequired);
 

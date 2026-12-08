@@ -6,6 +6,14 @@ const { AuthenticationError } = require('../../shared/errors/AppError');
 const schema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
     agent: { type: String, default: '' },
+    authVersion: Number,
+    refreshHash: { type: String, select: false },
+    usedRefreshHashes: { type: [String], select: false, default: undefined },
+    rotationRequestHash: { type: String, select: false },
+    rotationPreviousHash: { type: String, select: false },
+    rotatedAt: Date,
+    idleExpiresAt: Date,
+    revokedAt: Date,
     lastActive: { type: Date, default: Date.now },
     expiresAt: { type: Date, required: true, expires: 0 },
 }, { versionKey: false });
@@ -14,7 +22,8 @@ const AdminSession = mongoose.model('AdminSession', schema);
 
 async function activeSession(userId, sid) {
     if (!mongoose.isObjectIdOrHexString(sid)) return null;
-    return AdminSession.findOne({ _id: sid, userId, expiresAt: { $gt: new Date() } }).lean();
+    return AdminSession.findOne({ _id: sid, userId, revokedAt: null, expiresAt: { $gt: new Date() },
+        $or: [{ idleExpiresAt: { $exists: false } }, { idleExpiresAt: { $gt: new Date() } }] }).lean();
 }
 
 async function requireSession(userId, sid) {
