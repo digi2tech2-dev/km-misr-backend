@@ -66,7 +66,7 @@ const getAllowedOrigins = () => {
         }
         return raw.split(',').map((s) => s.trim()).filter(Boolean);
     }
-    return '*'; // development / test — allow all
+    return config.cors.allowedOrigins.split(',').map(s => s.trim()).filter(Boolean);
 };
 
 app.use(

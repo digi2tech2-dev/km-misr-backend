@@ -79,19 +79,15 @@ describe('production compatibility contracts', () => {
         expect(reset.quota.quantityRemaining).toBe(20);
     });
 
-    test('/auth/refresh is explicit non-support, not insecure token minting', () => {
+    test('/auth/refresh rejects a request without a refresh cookie instead of minting tokens', async () => {
         const res = {
             status: jest.fn().mockReturnThis(),
             json: jest.fn(),
         };
 
-        authController.refresh({}, res);
-
-        expect(res.status).toHaveBeenCalledWith(401);
-        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-            success: false,
-            code: 'REFRESH_NOT_SUPPORTED',
-        }));
+        const error = await new Promise(resolve => authController.refresh({ headers: {}, get: () => 'a'.repeat(64) }, res, resolve));
+        expect(error.statusCode).toBe(401);
+        expect(res.json).not.toHaveBeenCalled();
     });
 
     test('admin provider responses redact stored API tokens', async () => {

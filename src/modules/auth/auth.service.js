@@ -54,18 +54,6 @@ const TWO_FACTOR_OTP_EXPIRY_MS = 5 * 60 * 1000;
 const PROFILE_COMPLETION_EXPIRY_MS = 15 * 60 * 1000;
 
 /** Sign full-session JWT for a user. */
-const { AdminSession } = require('./adminSession');
-const signToken = async (userId, role, agent, authVersion) => {
-    const payload = { id: userId, role, mfa: true, authVersion: authVersion ?? 0 };
-    const session = [ROLES.ADMIN, ROLES.SUPERVISOR].includes(role) ? new AdminSession({ userId, agent: String(agent || '').slice(0, 512) }) : null;
-    if (session) payload.sid = String(session._id);
-    const token = jwt.sign(payload, config.jwt.secret, { expiresIn: config.jwt.expiresIn });
-    if (session) {
-        session.expiresAt = new Date(jwt.decode(token).exp * 1000);
-        await session.save();
-    }
-    return token;
-};
 
 /**
  * Sign a short-lived temporary JWT for 2FA-pending sessions.
@@ -749,7 +737,7 @@ const verify2FA = async (tempToken, code, agent) => {
     }
 
     // 4. Issue full JWT
-    const fullToken = await signToken(user._id, user.role, agent, user.authVersion);
+    const sessionResult = await require('./session.service').createSession(user, agent);
 
     createAuditLog({
         actorId: user._id,
@@ -760,7 +748,7 @@ const verify2FA = async (tempToken, code, agent) => {
         metadata: { email: user.email, twoFactorVerified: true },
     });
 
-    return { token: fullToken, user: user.toSafeObject() };
+    return { ...sessionResult, user: user.toSafeObject() };
 };
 
 module.exports = {
