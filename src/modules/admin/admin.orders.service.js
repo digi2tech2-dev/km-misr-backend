@@ -131,55 +131,14 @@ const getOrderById = async (id) => {
  * @param {string} adminId
  */
 const retryOrder = async (orderId, adminId, auditContext = null) => {
-    const ctx = resolveAuditContext(adminId, auditContext);
-    const order = await Order.findById(orderId)
-        .populate({ path: 'productId', populate: { path: 'provider' } });
+    const order = await Order.findById(orderId).select('_id status');
 
     if (!order) throw new NotFoundError('Order');
 
-    if (order.status !== ORDER_STATUS.FAILED) {
-        throw new BusinessRuleError(
-            `Only FAILED orders can be retried. Current status: ${order.status}`,
-            'INVALID_STATUS_FOR_RETRY'
-        );
-    }
-
-    const providerDoc = order.productId?.provider;
-    if (!providerDoc) {
-        throw new BusinessRuleError('No provider linked to this order\'s product.', 'NO_PROVIDER');
-    }
-
-    const adapter = getProviderAdapter(providerDoc);
-    const externalProductId = order.providerProductId ?? order.externalProductId;
-    if (!externalProductId) {
-        throw new BusinessRuleError('Order has no externalProductId — cannot retry.', 'NO_EXTERNAL_ID');
-    }
-
-    // Place the order at the provider
-    const providerResult = await adapter.placeOrder({
-        productId: externalProductId,
-        quantity: order.quantity,
-        playerData: order.orderFieldsValues ?? {},
-    });
-
-    // Update order with new provider reference
-    order.status = ORDER_STATUS.PROCESSING;
-    order.providerOrderId = providerResult.orderId ?? order.providerOrderId;
-    order.retryCount = (order.retryCount ?? 0) + 1;
-    await order.save();
-
-    createAuditLog({
-        actorId: ctx.actorId,
-        actorRole: ctx.actorRole,
-        action: ADMIN_ACTIONS.ORDER_RETRIED,
-        entityType: ENTITY_TYPES.ORDER,
-        entityId: order._id,
-        metadata: { orderId, providerOrderId: order.providerOrderId, retryCount: order.retryCount },
-        ipAddress: ctx.ipAddress,
-        userAgent: ctx.userAgent,
-    });
-
-    return order;
+    throw new BusinessRuleError(
+        'Direct provider retry requires financial reconciliation and confirmed provider status.',
+        'SAFE_RETRY_REQUIRED'
+    );
 };
 
 // ─── Manual Refund ────────────────────────────────────────────────────────

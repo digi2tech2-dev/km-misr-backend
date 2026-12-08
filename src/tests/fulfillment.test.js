@@ -1007,3 +1007,76 @@ describe('Abandoned dispatch recovery', () => {
         })).toBe(0);
     });
 });
+
+
+describe('Provider status race safety', () => {
+    it('ignores a late cancellation after admin completion', async () => {
+        const { customer } = await createCustomerWithGroup(
+            { walletBalance: 200 },
+            { percentage: 0 }
+        );
+
+        const order = await makeOrderDoc(customer._id);
+
+        await Order.findByIdAndUpdate(order._id, {
+            $set: { status: ORDER_STATUS.COMPLETED },
+        });
+
+        const result = await processOrderStatusResult(order, {
+            providerOrderId: 'late-result',
+            providerStatus: 'Cancelled',
+            rawResponse: {},
+        });
+
+        expect(result.action).toBe('skipped');
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(ORDER_STATUS.COMPLETED);
+        expect(fresh.refunded).toBe(false);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(200);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+    });
+
+    it.each([
+        {},
+        { remains: 0 },
+        { remains: -1 },
+        { remains: 999999 },
+        { remains: 'invalid' },
+    ])('rejects invalid partial refund data: %j', async (rawResponse) => {
+        const { customer } = await createCustomerWithGroup(
+            { walletBalance: 200 },
+            { percentage: 0 }
+        );
+
+        const order = await makeOrderDoc(customer._id);
+
+        const result = await processOrderStatusResult(order, {
+            providerOrderId: 'partial-test',
+            providerStatus: 'Partial',
+            rawResponse,
+        });
+
+        expect(result.action).toBe('manual-review');
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(ORDER_STATUS.MANUAL_REVIEW);
+        expect(fresh.refunded).toBe(false);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(200);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+    });
+});

@@ -790,3 +790,40 @@ describe('[9] getBalance()', () => {
         expect(client.get).toHaveBeenCalledWith('/client/api/profile');
     });
 });
+
+
+describe('Alkasr stable order reference', () => {
+    it('generates a stable UUID for the same reference', async () => {
+        const { adapter, client } = makeAlkasrAdapter();
+
+        client.get.mockResolvedValue({
+            data: { order_id: 1001, status: 'wait' },
+        });
+
+        const params = {
+            productId: 'A1',
+            amount: 1,
+            playerId: 'uid999',
+            referenceId: 'ORDER-TEST-001',
+        };
+
+        await adapter.placeOrder(params);
+        await adapter.placeOrder(params);
+
+        await adapter.placeOrder({
+            ...params,
+            referenceId: 'ORDER-TEST-002',
+        });
+
+        const ids = client.get.mock.calls.map(
+            call => call[1].params.order_uuid
+        );
+
+        expect(ids[0]).toBe(ids[1]);
+        expect(ids[0]).not.toBe(ids[2]);
+
+        expect(ids[0]).toMatch(
+            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+        );
+    });
+});

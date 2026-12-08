@@ -660,8 +660,27 @@ const processOrderStatusResult = async (order, statusResult) => {
     if (order.status !== ORDER_STATUS.PROCESSING) {
         return { action: 'skipped' };
     }
+    const updateProcessingOrder = async (update) => {
+        const updated = await Order.findOneAndUpdate(
+            {
+                _id: order._id,
+                status: ORDER_STATUS.PROCESSING,
+                refunded: false,
+            },
+            update,
+            { new: true }
+        );
+
+        if (!updated) {
+            throw new Error('ORDER_STATE_CHANGED');
+        }
+
+        return updated;
+    };
+
+    try {
     if (statusResult.requiresManualReview) {
-        await Order.findByIdAndUpdate(order._id, { $set: {
+        await updateProcessingOrder({ $set: {
             status: ORDER_STATUS.MANUAL_REVIEW, lastCheckedAt: new Date(),
         } });
         return { action: 'manual-review' };
@@ -699,7 +718,7 @@ const processOrderStatusResult = async (order, statusResult) => {
         }
 
         // Not yet at limit — just update retry count and lastCheckedAt
-        await Order.findByIdAndUpdate(order._id, {
+        await updateProcessingOrder({
             $set: {
                 providerStatus: providerStatus,
                 providerRawResponse: statusResult.rawResponse,
@@ -713,7 +732,7 @@ const processOrderStatusResult = async (order, statusResult) => {
 
     // Terminal: Completed — no refund needed
     if (!requiresRefund(providerStatus)) {
-        await Order.findByIdAndUpdate(order._id, {
+        await updateProcessingOrder({
             $set: {
                 status: ORDER_STATUS.COMPLETED,
                 providerStatus: providerStatus,
@@ -755,12 +774,31 @@ const processOrderStatusResult = async (order, statusResult) => {
 
     if (mappedStatus === ORDER_STATUS.PARTIAL) {
         // ── PARTIAL: extract remains from provider response ──────────────
-        const remainsStr = statusResult?.rawResponse?.remains
-            || statusResult?.rawResponse?.data?.remains
-            || '0';
-        const remains = parseInt(remainsStr, 10) || 0;
+        const remainsRaw = statusResult?.rawResponse?.remains
+            ?? statusResult?.rawResponse?.data?.remains;
 
-        await Order.findByIdAndUpdate(order._id, {
+        const remains = Number(remainsRaw);
+
+        if (
+            remainsRaw == null ||
+            String(remainsRaw).trim() === '' ||
+            !Number.isSafeInteger(remains) ||
+            remains <= 0 ||
+            remains > Number(order.quantity)
+        ) {
+            await updateProcessingOrder({
+                $set: {
+                    status: ORDER_STATUS.MANUAL_REVIEW,
+                    providerStatus,
+                    lastCheckedAt: now,
+                },
+            });
+
+            return { action: 'manual-review' };
+        }
+
+
+        await updateProcessingOrder({
             $set: {
                 status: ORDER_STATUS.PARTIAL,
                 providerStatus: providerStatus,
@@ -789,6 +827,7 @@ const processOrderStatusResult = async (order, statusResult) => {
         const { processOrderRefund } = require('./order.service');
         try {
             await processOrderRefund(order._id, remains, {
+                expectedStatus: ORDER_STATUS.PARTIAL,
                 actorId: order.userId,
                 actorRole: ACTOR_ROLES.SYSTEM,
             });
@@ -801,7 +840,7 @@ const processOrderStatusResult = async (order, statusResult) => {
 
     if (mappedStatus === ORDER_STATUS.CANCELED) {
         // ── CANCELED: full refund ────────────────────────────────────────
-        await Order.findByIdAndUpdate(order._id, {
+        await updateProcessingOrder({
             $set: {
                 status: ORDER_STATUS.CANCELED,
                 providerStatus: providerStatus,
@@ -837,6 +876,7 @@ const processOrderStatusResult = async (order, statusResult) => {
         const { processOrderRefund } = require('./order.service');
         try {
             await processOrderRefund(order._id, 0, {
+                expectedStatus: ORDER_STATUS.CANCELED,
                 actorId: order.userId,
                 actorRole: ACTOR_ROLES.SYSTEM,
             });
@@ -848,7 +888,7 @@ const processOrderStatusResult = async (order, statusResult) => {
     }
 
     // ── FAILED (internal failures, rejected) — existing refund path ──────
-    await Order.findByIdAndUpdate(order._id, {
+    await updateProcessingOrder({
         $set: {
             status: ORDER_STATUS.FAILED,
             providerStatus: providerStatus,
@@ -886,6 +926,13 @@ const processOrderStatusResult = async (order, statusResult) => {
     );
 
     return { action: 'failed' };
+    } catch (err) {
+        if (err.message === 'ORDER_STATE_CHANGED') {
+            return { action: 'skipped' };
+        }
+        throw err;
+    }
+
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

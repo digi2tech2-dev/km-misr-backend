@@ -1241,7 +1241,12 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
             writeConcern: { w: 'majority' },
         });
     } catch (_sessionErr) {
-        // Standalone MongoDB — transactions unavailable, proceed without session.
+        if (session) await session.endSession();
+
+        if (process.env.NODE_ENV === 'production') {
+            throw _sessionErr;
+        }
+
         session = null;
     }
 
@@ -1250,6 +1255,16 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
             ? await Order.findById(orderId).session(session)
             : await Order.findById(orderId);
         if (!order) throw new NotFoundError('Order');
+
+        if (
+            auditContext?.expectedStatus &&
+            order.status !== auditContext.expectedStatus
+        ) {
+            throw new BusinessRuleError(
+                'Order status changed before refund.',
+                'ORDER_STATE_CHANGED'
+            );
+        }
 
         // ── Idempotency guard ────────────────────────────────────────────────
         if (order.refunded === true) {

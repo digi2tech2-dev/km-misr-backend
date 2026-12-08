@@ -90,7 +90,13 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ── Logging ───────────────────────────────────────────────────────────────────
 if (config.env !== 'test') {
-    app.use(morgan(config.env === 'production' ? 'combined' : 'dev'));
+    morgan.token('safe-path', (req) =>
+        String(req.originalUrl || req.url || '').split('?')[0]
+    );
+
+    app.use(morgan(
+        ':method :safe-path :status :response-time ms'
+    ));
 }
 
 // ── Static Files ──────────────────────────────────────────────────────────────
@@ -265,7 +271,7 @@ app.use(`${API_PREFIX}/upload`, uploadRoutes);
 // ── 404 Handler ────────────────────────────────────────────────────────────────
 // Express 5 uses path-to-regexp v8 – use middleware (not app.all) for catch-all
 app.use((req, res, next) => {
-    next(new AppError(`Route '${req.originalUrl}' not found on this server.`, 404, 'ROUTE_NOT_FOUND'));
+    next(new AppError(`Requested route not found on this server.`, 404, 'ROUTE_NOT_FOUND'));
 });
 
 // ── Global Error Handler (must be last) ───────────────────────────────────────
