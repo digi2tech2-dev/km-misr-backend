@@ -330,6 +330,7 @@ describe('[3] refundFailedOrder -- idempotency', () => {
 
     it('first call credits wallet and sets refunded=true', async () => {
         const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
             walletDeducted: 80,
             creditUsedAmount: 0,
             totalPrice: 80,
@@ -349,7 +350,9 @@ describe('[3] refundFailedOrder -- idempotency', () => {
     });
 
     it('concurrent automatic refunds credit the wallet exactly once', async () => {
-        const order = await makeOrderDoc(customer._id);
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+        });
         const before = (await User.findById(customer._id)).walletBalance;
 
         const results = await Promise.all([
@@ -372,7 +375,9 @@ describe('[3] refundFailedOrder -- idempotency', () => {
     });
 
     it('rolls back refund flag and balance when ledger creation fails', async () => {
-        const order = await makeOrderDoc(customer._id);
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+        });
         const before = (await User.findById(customer._id)).walletBalance;
 
         const spy = jest.spyOn(WalletTransaction, 'create')
@@ -400,7 +405,9 @@ describe('[3] refundFailedOrder -- idempotency', () => {
     });
 
     it('second call returns false (no double-credit)', async () => {
-        const order = await makeOrderDoc(customer._id);
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+        });
 
         await refundFailedOrder(order);
         const secondResult = await refundFailedOrder(order);
@@ -409,7 +416,9 @@ describe('[3] refundFailedOrder -- idempotency', () => {
     });
 
     it('creates exactly one REFUND WalletTransaction', async () => {
-        const order = await makeOrderDoc(customer._id);
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+        });
 
         await refundFailedOrder(order);
         await refundFailedOrder(order); // second attempt -- no-op
@@ -420,6 +429,33 @@ describe('[3] refundFailedOrder -- idempotency', () => {
         });
         expect(txns.length).toBe(1);
     });
+
+    it.each([
+        ORDER_STATUS.COMPLETED,
+        ORDER_STATUS.PROCESSING,
+    ])('blocks automatic refund for status %s', async (status) => {
+        const order = await makeOrderDoc(customer._id, {
+            status,
+        });
+
+        const before = (await User.findById(customer._id)).walletBalance;
+
+        expect(await refundFailedOrder(order)).toBe(false);
+
+        const fresh = await Order.findById(order._id);
+
+        expect(fresh.status).toBe(status);
+        expect(fresh.refunded).toBe(false);
+
+        expect((await User.findById(customer._id)).walletBalance)
+            .toBe(before);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+    });
+
 });
 
 // ============================================================================

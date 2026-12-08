@@ -1061,7 +1061,12 @@ const markOrderAsFailed = async (orderId, auditContext = null) => {
             writeConcern: { w: 'majority' },
         });
     } catch (_sessionErr) {
-        // Standalone MongoDB — transactions unavailable, proceed without session.
+        if (session) await session.endSession();
+
+        if (process.env.NODE_ENV === 'production') {
+            throw _sessionErr;
+        }
+
         session = null;
     }
 
@@ -1078,7 +1083,7 @@ const markOrderAsFailed = async (orderId, auditContext = null) => {
             );
         }
 
-        if (order.refundedAt !== null) {
+        if (order.refunded === true || order.refundedAt != null) {
             throw new BusinessRuleError(
                 'A refund has already been issued for this order.',
                 'ALREADY_REFUNDED'

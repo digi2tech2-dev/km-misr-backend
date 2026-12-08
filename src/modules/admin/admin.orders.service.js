@@ -173,7 +173,20 @@ const refundOrder = async (orderId, adminId, remains = 0, auditContext = null) =
         }
     }
 
-    const remainsCount = parseInt(remains, 10) || 0;
+    const remainsCount = Number(remains);
+
+    if (
+        remains == null ||
+        String(remains).trim() === '' ||
+        !Number.isSafeInteger(remainsCount) ||
+        remainsCount < 0 ||
+        remainsCount > Number(order.quantity)
+    ) {
+        throw new BusinessRuleError(
+            'Invalid refund quantity.',
+            'INVALID_REFUND_QUANTITY'
+        );
+    }
     let refunded;
 
     if (remainsCount > 0) {
@@ -254,77 +267,26 @@ const syncOrderProviderStatus = async (orderId, adminId, auditContext = null) =>
         );
     }
 
-    const before = {
-        providerStatus: order.providerStatus,
-        status: order.status,
-    };
+    const { processOrderStatusResult } =
+        require('../orders/orderFulfillment.service');
 
-    // Update provider-level fields
-    order.providerStatus = statusResult.providerStatus || order.providerStatus;
-    order.providerRawResponse = statusResult.rawResponse || order.providerRawResponse;
-    order.lastCheckedAt = new Date();
-
-    // Map provider status → internal order status
-    const ps = (statusResult.providerStatus || '').toLowerCase();
-    let statusChanged = false;
-    let newStatus = null;
-
-    if (ps === 'completed' && order.status !== ORDER_STATUS.COMPLETED) {
-        order.status = ORDER_STATUS.COMPLETED;
-        statusChanged = true;
-        newStatus = 'COMPLETED';
-    } else if ((ps === 'cancelled' || ps === 'canceled') && order.status !== ORDER_STATUS.CANCELED) {
-        order.status = ORDER_STATUS.CANCELED;
-        statusChanged = true;
-        newStatus = 'CANCELED';
-    } else if ((ps === 'partial' || ps === 'partially_completed') && order.status !== ORDER_STATUS.PARTIAL) {
-        const remainsStr = statusResult.rawResponse?.remains
-            || statusResult.rawResponse?.data?.remains
-            || '0';
-        order.remains = parseInt(remainsStr, 10) || 0;
-        order.status = ORDER_STATUS.PARTIAL;
-        statusChanged = true;
-        newStatus = 'PARTIAL';
-    }
-    // 'Pending' → no status change (stays PROCESSING)
-
-    await order.save();
-
-    // ── Trigger refund if status changed to CANCELED or PARTIAL ──────────
-    if (statusChanged && (newStatus === 'CANCELED' || newStatus === 'PARTIAL')) {
-        const remains = newStatus === 'PARTIAL' ? (order.remains || 0) : 0;
-        try {
-            await processOrderRefund(order._id, remains, {
-                actorId: ctx.actorId,
-                actorRole: ctx.actorRole,
-                ipAddress: ctx.ipAddress,
-                userAgent: ctx.userAgent,
-            });
-        } catch (refundErr) {
-            // Don't break the sync — log the refund failure
-            console.error(`[AdminOrders] Refund failed after sync for order ${orderId}:`, refundErr.message);
-        }
-    }
+    const result = await processOrderStatusResult(order, statusResult);
 
     createAuditLog({
         actorId: ctx.actorId,
         actorRole: ctx.actorRole,
-        action: ADMIN_ACTIONS.ORDER_RETRIED,  // reuse — closest existing action
+        action: ADMIN_ACTIONS.ORDER_RETRIED,
         entityType: ENTITY_TYPES.ORDER,
         entityId: order._id,
         metadata: {
             action: 'sync_provider_status',
-            before,
-            after: { providerStatus: order.providerStatus, status: order.status },
-            providerOrderId: order.providerOrderId,
-            statusChanged,
-            newStatus,
+            result: result.action,
         },
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,
     });
 
-    return order;
+    return Order.findById(orderId);
 };
 
 

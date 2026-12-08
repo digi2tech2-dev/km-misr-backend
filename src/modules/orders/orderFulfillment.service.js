@@ -65,7 +65,16 @@ const refundFailedOrder = async (order) => {
             refundApplied = false;
 
             const swapped = await Order.findOneAndUpdate(
-                { _id: order._id, refunded: false },
+                {
+                    _id: order._id,
+                    refunded: false,
+                    status: {
+                        $in: [
+                            ORDER_STATUS.FAILED,
+                            ORDER_STATUS.CANCELED,
+                        ],
+                    },
+                },
                 { $set: { refunded: true, refundedAt: new Date() } },
                 { new: true, session }
             );
@@ -242,6 +251,24 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
         return { order, placed: false, refunded: false };
     }
 
+    const updateActiveOrder = async (update, options = {}) => {
+        const updated = await Order.findOneAndUpdate(
+            {
+                _id: orderId,
+                status: ORDER_STATUS.PROCESSING,
+                refunded: false,
+            },
+            update,
+            { ...options, new: true }
+        );
+
+        if (!updated) {
+            throw new Error('ORDER_STATE_CHANGED');
+        }
+
+        return updated;
+    };
+
     const actorId = auditContext?.actorId ?? order.userId;
     const actorRole = auditContext?.actorRole ?? ACTOR_ROLES.SYSTEM;
     const ipAddress = auditContext?.ipAddress ?? null;
@@ -268,7 +295,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
 
             // Mark FAILED with clear diagnostic message
             const now = new Date();
-            await Order.findByIdAndUpdate(orderId, {
+            await updateActiveOrder({
                 $set: {
                     status: ORDER_STATUS.FAILED,
                     providerRawResponse: { error: resolveErr.message },
@@ -389,13 +416,13 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
                 errorMessage: null,
             };
         } else {
-            // Hard failure: provider explicitly rejected or gave an unexpected error.
             result = {
-                success: false,
+                success: true,
                 providerOrderId: null,
-                providerStatus: 'Cancelled',
-                rawResponse: err.providerBody ?? { message: err.message },
-                errorMessage: err.message,
+                providerStatus: 'PLACEMENT_UNCERTAIN',
+                requiresManualReview: true,
+                rawResponse: { placement: 'uncertain' },
+                errorMessage: null,
             };
         }
     }
@@ -412,7 +439,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
 
     if (isBulalaOrder && result?.definitePreSendFailure !== true
         && !(result?.success === true && result?.providerStatus === 'Completed')) {
-        await Order.findByIdAndUpdate(orderId, { $set: {
+        await updateActiveOrder({ $set: {
             status: ORDER_STATUS.MANUAL_REVIEW, providerStatus: 'PLACEMENT_UNCERTAIN',
             providerOrderId: null, providerRawResponse: result?.rawResponse ?? null, lastCheckedAt: new Date(),
         } });
@@ -433,7 +460,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
     const now = new Date();
 
     if (newStatus === ORDER_STATUS.FAILED) {
-        await Order.findByIdAndUpdate(orderId, {
+        await updateActiveOrder({
             $set: {
                 status: ORDER_STATUS.FAILED,
                 providerStatus: result.providerStatus,
@@ -482,7 +509,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
 
     if (newStatus === ORDER_STATUS.PROCESSING) {
         // Case B: pending — save providerOrderId, cron will poll
-        await Order.findByIdAndUpdate(orderId, {
+        await updateActiveOrder({
             $set: {
                 providerOrderId: result.providerOrderId,
                 providerStatus: result.providerStatus,
@@ -507,7 +534,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
     }
 
     if (newStatus === ORDER_STATUS.CANCELED) {
-        await Order.findByIdAndUpdate(orderId, {
+        await updateActiveOrder({
             $set: {
                 status: ORDER_STATUS.CANCELED,
                 providerOrderId: result.providerOrderId,
@@ -553,7 +580,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
 
     if (newStatus === ORDER_STATUS.PARTIAL) {
         return processOrderStatusResult(
-            await Order.findByIdAndUpdate(orderId, {
+            await updateActiveOrder({
                 $set: {
                     providerOrderId: result.providerOrderId,
                     providerStatus: result.providerStatus,
@@ -570,7 +597,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
     }
 
     // Case A: Completed immediately
-    await Order.findByIdAndUpdate(orderId, {
+    await updateActiveOrder({
         $set: {
             status: ORDER_STATUS.COMPLETED,
             providerOrderId: result.providerOrderId,
@@ -606,13 +633,21 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
 
     // ─── END OF TOP-LEVEL CRASH GUARD ──────────────────────────────────────
     } catch (fatalErr) {
+        if (fatalErr.message === 'ORDER_STATE_CHANGED') {
+            return {
+                order: await Order.findById(orderId),
+                placed: false,
+                refunded: false,
+            };
+        }
+
         const dispatched = await Order.findById(orderId).catch(() => null);
         if (
             dispatched?.dealerSaleAttemptedAt ||
             dispatched?.providerPlacementAttemptedAt
         ) {
             if (dispatched.status === ORDER_STATUS.PROCESSING) {
-                await Order.findByIdAndUpdate(orderId, { $set: { status: ORDER_STATUS.MANUAL_REVIEW } });
+                await updateActiveOrder({ $set: { status: ORDER_STATUS.MANUAL_REVIEW } });
             }
             return { order: dispatched, placed: false, refunded: false };
         }
@@ -621,7 +656,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
 
         try {
             const now = new Date();
-            await Order.findByIdAndUpdate(orderId, {
+            await updateActiveOrder({
                 $set: {
                     status: ORDER_STATUS.FAILED,
                     providerRawResponse: { fatalError: fatalErr.message, stack: fatalErr.stack },
