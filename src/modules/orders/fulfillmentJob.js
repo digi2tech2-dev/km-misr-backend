@@ -80,7 +80,7 @@ const runOnce = async (providerOverride = null) => {
  * @param {string} [schedule='*\/5 * * * *']  - cron expression (default: every 5 min)
  * @param {Object} [providerOverride]          - inject single provider (tests only)
  */
-const start = (schedule = '*/5 * * * *', providerOverride = null) => {
+const start = (schedule = '*/2 * * * *', providerOverride = null) => {
     if (process.env.NODE_ENV === 'test') {
         console.log('[FulfillmentJob] Skipped in test environment.');
         return;

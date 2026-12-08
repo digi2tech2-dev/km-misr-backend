@@ -21,13 +21,121 @@ function nextNotice(order, now) {
     return null;
 }
 
+
 function message(order, user, stage) {
-    const ref = order.orderNumber || String(order._id);
-    const lines = [titles[stage], 'رقم الطلب: ' + ref, 'المنتج: ' + order.waDelivery.product,
-        'الكمية: ' + order.quantity, 'الاسم: ' + (user?.name || '—'),
-        'البريد الإلكتروني: ' + (user?.email || '—'), 'رقم الهاتف: ' + (user?.phone || '—'),
-        'السعر المخصوم: ' + order.chargedAmount + ' ' + order.currency];
-    if (stage === 'WAITING') lines.push('كود الانتظار: ' + ref);
+    const clean = (v) => v == null || v === ''
+        ? 'غير متاح'
+        : String(v).replace(/[\r\n*_~`]/g, ' ').slice(0, 200);
+
+    const date = (v) => v
+        ? new Date(v).toLocaleString('ar-EG', {
+            timeZone: 'Africa/Cairo'
+        })
+        : 'غير متاح';
+
+    const headings = {
+        CREATED: '🛒 طلب جديد',
+        ACCEPTED: '📥 تم قبول الطلب',
+        WAITING: '⏳ في انتظار التنفيذ',
+        COMPLETED: '✅ تم التنفيذ بنجاح',
+        FAILED: '❌ فشل التنفيذ',
+        CANCELED: '🚫 تم إلغاء الطلب',
+        PARTIAL: '⚠️ تنفيذ جزئي'
+    };
+
+    const statuses = {
+        PENDING: 'قيد الانتظار',
+        PROCESSING: 'جاري التنفيذ',
+        COMPLETED: 'مكتمل',
+        FAILED: 'فشل',
+        CANCELED: 'ملغي',
+        PARTIAL: 'تنفيذ جزئي',
+        MANUAL_REVIEW: 'مراجعة الإدارة'
+    };
+
+    const ref = order.orderNumber || order._id;
+    const currency = clean(order.currency);
+    const line = '━━━━━━━━━━━━━━';
+
+    const lines = [
+        '*👑 MK STORE*',
+        '*' + headings[stage] + '*',
+        line,
+        '*🧾 بيانات الطلب*',
+        '🔖 رقم الطلب: ' + clean(ref),
+        '📌 الحالة الحالية: ' +
+            (statuses[order.status] || clean(order.status)),
+        '📅 تاريخ الإنشاء: ' + date(order.createdAt),
+        '🕒 وقت الإشعار: ' + date(new Date()),
+        '',
+        '*👤 بيانات العميل*',
+        'الاسم: ' + clean(user?.name),
+        'معرف العميل: ' + clean(order.userId),
+        'البريد: ' + clean(user?.email),
+        'الهاتف: ' + clean(user?.phone),
+        '',
+        '*📦 تفاصيل المنتج*',
+        'المنتج: ' + clean(order.waDelivery?.product),
+        'الكمية: ' + clean(order.quantity),
+        'نوع التنفيذ: ' +
+            (order.executionType === 'automatic'
+                ? 'تلقائي' : 'يدوي')
+    ];
+
+    const inputs = order.customerInput?.values
+        || order.customInputs || {};
+
+    for (const [key, value] of Object.entries(inputs)) {
+        if (
+            /^(player_?id|user_?id|target_?id|target_?uid|uid|game_?id|server|region|zone_?id|account_?id)$/i.test(key)
+            && ['string', 'number'].includes(typeof value)
+        ) {
+            lines.push(clean(key) + ': ' + clean(value));
+        }
+    }
+
+    lines.push(
+        '',
+        '*💰 التفاصيل المالية*',
+        'قيمة الطلب: ' + clean(order.chargedAmount)
+            + ' ' + currency,
+        'قيمة الطلب بالدولار: ' +
+            clean(order.usdAmount) + ' USD',
+        'السعر الأساسي للوحدة: ' +
+            clean(order.basePriceSnapshot) + ' USD',
+        'سعر بيع الوحدة: ' +
+            clean(order.finalPriceCharged) + ' USD',
+        'نسبة هامش السعر: ' +
+            clean(order.markupPercentageSnapshot) + '%',
+        'الربح المسجل عند الإنشاء: ' +
+            clean(order.profitUsd) + ' USD',
+        'سعر الصرف وقت الطلب: ' +
+            clean(order.rateSnapshot),
+        '',
+        '*🏢 تفاصيل المورد*',
+        'المورد: ' + clean(order.providerCode),
+        'رقم طلب المورد: ' + clean(order.providerOrderId),
+        'حالة المورد: ' + clean(order.providerStatus),
+        'محاولات المتابعة: ' + clean(order.retryCount)
+    );
+
+    if (['FAILED', 'CANCELED', 'PARTIAL'].includes(stage)) {
+        lines.push(
+            '',
+            '*⚠️ تفاصيل التنفيذ والاسترداد*',
+            'السبب: ' + clean(order.rejectionReason),
+            'الكمية المتبقية: ' + clean(order.remains),
+            'تاريخ الاسترداد المسجل: ' +
+                date(order.refundedAt)
+        );
+    }
+
+    lines.push(
+        line,
+        '🔗 https://km-wiladmisr.com/admin',
+        '*🛡️ MK STORE | الإدارة*'
+    );
+
     return lines.join('\n');
 }
 

@@ -27,7 +27,7 @@ const startServer = async ({
         await connectDatabase();
 
         // 2. Then start listening
-        const server = appInstance.listen(config.port, () => {
+        const server = appInstance.listen(config.port, '127.0.0.1', () => {
             console.log('');
             console.log('═══════════════════════════════════════════════════════');
             console.log(`  🚀  KA API`);
@@ -81,7 +81,7 @@ const startServer = async ({
                 const mongoose = require('mongoose');
                 await mongoose.connection.close();
                 console.log('✅ MongoDB connection closed.');
-                process.exit(0);
+                process.exit(signal === 'unhandledRejection' ? 1 : 0);
             });
 
             // Force exit after 10s if graceful shutdown stalls

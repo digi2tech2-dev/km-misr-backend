@@ -157,6 +157,7 @@ const buildClient = () => {
 
             ],
         },
+        webVersion: '2.3000.1056412653',
         webVersionCache: {
             type: 'local',
         },

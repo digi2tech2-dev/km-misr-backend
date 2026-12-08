@@ -105,7 +105,7 @@ const runOnce = async (adapterOptions = {}) => {
  * @param {string} [schedule='0 0,6,12,18 * * *'] - cron expression
  * @param {Object} [adapterOptions]                - adapter override (tests only)
  */
-const start = (schedule = '0 0,6,12,18 * * *', adapterOptions = {}) => {
+const start = (schedule = '0 */4 * * *', adapterOptions = {}) => {
     if (process.env.NODE_ENV === 'test') {
         console.log('[SyncJob] Skipped in test environment.');
         return;

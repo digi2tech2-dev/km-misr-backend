@@ -381,6 +381,34 @@ class DealerApiAdapter extends BaseProviderAdapter {
             // Bulala documents no idempotency/status lookup: every non-success
             // after invocation requires reconciliation, including codes 131/138.
             if (isBulala && dispatched) {
+                const body = err.providerBody;
+                const originalMessage =
+                    body?.message ?? body?.msg ?? body?.error;
+
+                let diagnostic = 'No safe provider message';
+
+                if (typeof originalMessage === 'string') {
+                    diagnostic = originalMessage;
+                    if (this.secretKey) {
+                        diagnostic = diagnostic
+                            .split(String(this.secretKey))
+                            .join('[REDACTED]');
+                    }
+                    diagnostic = diagnostic
+                        .replace(/https?:[^\s]+/gi, '[URL]')
+                        .replace(/[\r\n\t]/g, ' ')
+                        .slice(0, 300);
+                    if (/token|secret|password|authorization|api.?key/i.test(diagnostic)) {
+                        diagnostic = '[REDACTED]';
+                    }
+                }
+
+                console.warn('[BulalaSaleDiagnostic]', JSON.stringify({
+                    code: String(err.code ?? '').slice(0, 20),
+                    httpStatus: Number(err.statusCode) || null,
+                    message: diagnostic
+                }));
+
                 return { success: true, providerOrderId: null, providerStatus: 'PLACEMENT_UNCERTAIN',
                     requiresManualReview: true, rawResponse: { placement: 'uncertain', code: err.code ?? null },
                     errorMessage: 'Provider outcome requires manual verification' };

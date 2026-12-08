@@ -1392,6 +1392,22 @@ const markOrderAsCompleted = async (orderId, auditContext = null) => {
     const order = await Order.findById(orderId);
     if (!order) throw new NotFoundError('Order');
 
+    if (
+        order.providerCode === 'coin-recharge' &&
+        order.executionType === 'automatic' &&
+        (
+            order.providerStatus !== 'Completed' ||
+            String(order.providerRawResponse?.code ?? '') !== '200' ||
+            order.refunded === true
+        )
+    ) {
+        throw new BusinessRuleError(
+            'Bulala delivery must be verified before completing this order.',
+            'BULALA_DELIVERY_NOT_CONFIRMED'
+        );
+    }
+
+
     if (order.status !== ORDER_STATUS.PENDING) {
         throw new BusinessRuleError(
             `Cannot complete an order with status '${order.status}'.`,

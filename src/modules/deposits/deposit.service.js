@@ -208,7 +208,28 @@ const createDepositRequest = async ({
 
     try {
         whatsappService.sendAdminNotification(
-            `💰 *طلب شحن رصيد!*\nالمستخدم: ${user.name || user.email || userId}\nالمبلغ: ${deposit.requestedAmount} ${deposit.currency}\nوسيلة الدفع: ${paymentMethodId}`
+            `*👑 MK STORE*
+*💳 طلب شحن رصيد جديد*
+━━━━━━━━━━━━━━
+*👤 بيانات العميل*
+الاسم: ${user.name || 'غير متاح'}
+معرف العميل: ${userId}
+البريد: ${user.email || 'غير متاح'}
+الهاتف: ${user.phone || 'غير متاح'}
+
+*💰 تفاصيل الإيداع*
+رقم الطلب: ${deposit._id}
+المبلغ: ${deposit.requestedAmount} ${deposit.currency}
+القيمة بالدولار: ${deposit.amountUsd} USD
+سعر الصرف: ${exchangeRate}
+وسيلة الدفع: ${paymentMethodId}
+رقم العملية: ${deposit.transactionId || 'غير متاح'}
+الحالة: قيد المراجعة
+
+🕒 ${new Date().toLocaleString('ar-EG', {timeZone:'Africa/Cairo'})}
+━━━━━━━━━━━━━━
+🔗 https://km-wiladmisr.com/admin
+*🛡️ MK STORE | الإدارة*`
         ).catch((err) => {
             console.error('WhatsApp Notification failed:', err.message);
         });

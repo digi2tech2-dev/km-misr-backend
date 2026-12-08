@@ -442,7 +442,33 @@ const createTargetOrder = async ({
 
     try {
         whatsappService.sendAdminNotification(
-            `🎯 *طلب بيع تارجت جديد!*\nالمستخدم: ${user.name || user.email || userId}\nالتطبيق: ${app.name}\nالكمية: ${coinAmount} دولار\nصافي المستحق: ${totalPrice} EGP\nطريقة الاستلام: ${resolvedPaymentMethod.name}\nمراجعة الطلبات: /admin/target-requests`
+            `*👑 MK STORE*
+*🎯 طلب بيع تارجت جديد*
+━━━━━━━━━━━━━━
+*👤 بيانات العميل*
+الاسم: ${user.name || 'غير متاح'}
+معرف العميل: ${userId}
+البريد: ${user.email || 'غير متاح'}
+الهاتف: ${user.phone || 'غير متاح'}
+
+*📦 تفاصيل التارجت*
+رقم الطلب: ${order._id}
+التطبيق: ${app.name}
+الكمية: ${coinAmount}
+معرف المرسل: ${senderId || 'غير متاح'}
+رقم التحويل: ${transferNumber || 'غير متاح'}
+رقم العملية: ${transactionNumber || 'غير متاح'}
+
+*💰 التفاصيل المالية*
+سعر الوحدة: ${unitPrice}
+صافي المستحق: ${totalPrice} EGP
+طريقة الاستلام: ${resolvedPaymentMethod.name}
+الحالة: قيد المراجعة
+
+🕒 ${new Date().toLocaleString('ar-EG', {timeZone:'Africa/Cairo'})}
+━━━━━━━━━━━━━━
+🔗 https://km-wiladmisr.com/admin/target-requests
+*🛡️ MK STORE | الإدارة*`
         ).catch((err) => {
             console.error('WhatsApp Notification failed:', err.message);
         });
