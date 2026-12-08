@@ -544,3 +544,66 @@ describe('[6] Email OTP 2FA', () => {
     });
 
 });
+
+
+describe('Password reset concurrency safety', () => {
+    const { resetPassword } = require(
+        '../modules/auth/auth.service'
+    );
+
+    it('consumes a password reset token exactly once', async () => {
+        const { user } = await registerUser();
+
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        const hash = crypto.createHash('sha256')
+            .update(rawToken).digest('hex');
+
+        await User.updateOne(
+            { _id: user._id },
+            {
+                $set: {
+                    passwordResetToken: hash,
+                    passwordResetExpires: new Date(Date.now() + 60000),
+                },
+            }
+        );
+
+        const before = await User.findById(user._id);
+
+        const results = await Promise.allSettled([
+            resetPassword({
+                token: rawToken,
+                password: 'NewSecurePass@11',
+            }),
+            resetPassword({
+                token: rawToken,
+                password: 'NewSecurePass@22',
+            }),
+        ]);
+
+        expect(results.filter(r => r.status === 'fulfilled'))
+            .toHaveLength(1);
+
+        expect(results.filter(r => r.status === 'rejected'))
+            .toHaveLength(1);
+
+        const fresh = await User.findById(user._id)
+            .select('+passwordResetToken +passwordResetExpires +password');
+
+        expect(fresh.passwordResetToken).toBeFalsy();
+
+        expect(fresh.authVersion)
+            .toBe((before.authVersion || 0) + 1);
+
+        const bcrypt = require(
+            require.resolve('bcryptjs')
+        );
+
+        const winningPassword = results[0].status === 'fulfilled'
+            ? 'NewSecurePass@11'
+            : 'NewSecurePass@22';
+
+        expect(await bcrypt.compare(winningPassword, fresh.password))
+            .toBe(true);
+    });
+});

@@ -10,6 +10,8 @@ const mongoose = require('mongoose');
 const { Order, ORDER_STATUS } = require('../orders/order.model');
 const { markOrderAsFailed, processOrderRefund } = require('../orders/order.service');
 const { forcedDebitWallet } = require('../wallet/wallet.service');
+const { WalletTransaction } = require('../wallet/walletTransaction.model');
+
 const { getProviderAdapter } = require('../providers/adapters/adapter.factory');
 const { Provider } = require('../providers/provider.model');
 const { NotFoundError, BusinessRuleError } = require('../../shared/errors/AppError');
@@ -379,46 +381,129 @@ const syncOrderProviderStatus = async (orderId, adminId, auditContext = null) =>
  */
 const completeOrder = async (orderId, adminId, auditContext = null) => {
     const ctx = resolveAuditContext(adminId, auditContext);
-    const order = await Order.findById(orderId);
-    if (!order) throw new NotFoundError('Order');
+    const session = await mongoose.startSession();
 
-    // Hard stop — already completed, nothing to do
-    if (order.status === ORDER_STATUS.COMPLETED) {
-        throw new BusinessRuleError('Order is already completed.', 'ALREADY_COMPLETED');
-    }
+    let order;
+    let before;
+    let reDeductAmount = 0;
 
-    const before = order.status;
+    try {
+        await session.withTransaction(async () => {
+            reDeductAmount = 0;
 
-    // ── Forced-completion path ────────────────────────────────────────────
-    // If the order was previously refunded (FAILED / PARTIAL / CANCELED),
-    // the user has already received their money back. The admin is explicitly
-    // overriding — we must re-deduct the original amount unconditionally,
-    // even if it drives the wallet into debt.
-    const wasRefunded = order.refunded === true ||
-        [ORDER_STATUS.FAILED, ORDER_STATUS.PARTIAL, ORDER_STATUS.CANCELED].includes(order.status);
+            order = await Order.findById(orderId).session(session);
 
-    if (wasRefunded) {
-        // Determine the exact amount to re-deduct:
-        //   chargedAmount is the total the user originally paid.
-        //   Fall back to walletDeducted for legacy orders.
-        const reDeductAmount = Number(order.chargedAmount || order.walletDeducted || 0);
+            if (!order) throw new NotFoundError('Order');
 
-        if (reDeductAmount > 0) {
-            await forcedDebitWallet({
+            if (order.status === ORDER_STATUS.COMPLETED) {
+                throw new BusinessRuleError(
+                    'Order is already completed.',
+                    'ALREADY_COMPLETED'
+                );
+            }
+
+            before = order.status;
+
+            if (
+                order.providerCode === 'coin-recharge' &&
+                order.executionType === 'automatic' &&
+                (
+                    order.providerStatus !== 'Completed' ||
+                    String(order.providerRawResponse?.code ?? '') !== '200' ||
+                    order.refunded === true
+                )
+            ) {
+                throw new BusinessRuleError(
+                    'Bulala delivery must be verified before completing this order.',
+                    'BULALA_DELIVERY_NOT_CONFIRMED'
+                );
+            }
+
+            const entries = await WalletTransaction.find({
                 userId: order.userId,
-                amount: reDeductAmount,
                 reference: order._id,
-                description: `Admin forced completion re-deduction for order #${order.orderNumber || order._id} (previously refunded ${reDeductAmount} ${order.currency || 'USD'})`,
-            });
-        }
+                status: 'COMPLETED',
+                type: { $in: ['DEBIT', 'REFUND'] },
+            }).session(session);
 
-        // Clear the refund flags so the order is in a clean completed state
-        order.refunded    = false;
-        order.refundedAt  = null;
+            const charged = Number(
+                order.chargedAmount || order.walletDeducted || 0
+            );
+
+            const refunded = entries
+                .filter(entry => entry.type === 'REFUND')
+                .reduce((sum, entry) => sum + Number(entry.amount), 0);
+
+            const debited = entries
+                .filter(entry => entry.type === 'DEBIT')
+                .reduce((sum, entry) => sum + Number(entry.amount), 0);
+
+            if (order.refunded || refunded > 0) {
+                if (
+                    !Number.isFinite(charged) ||
+                    charged <= 0 ||
+                    !Number.isFinite(refunded) ||
+                    !Number.isFinite(debited)
+                ) {
+                    throw new BusinessRuleError(
+                        'Order requires financial reconciliation.',
+                        'FINANCIAL_REVIEW_REQUIRED'
+                    );
+                }
+
+                const netPaid = Math.round(
+                    (debited - refunded) * 100
+                ) / 100;
+
+                reDeductAmount = Math.round(
+                    (charged - netPaid) * 100
+                ) / 100;
+
+                if (
+                    debited < charged ||
+                    reDeductAmount < 0 ||
+                    reDeductAmount > charged ||
+                    (order.refunded && refunded <= 0)
+                ) {
+                    throw new BusinessRuleError(
+                        'Order ledger is inconsistent. Manual review required.',
+                        'FINANCIAL_REVIEW_REQUIRED'
+                    );
+                }
+            } else if ([
+                ORDER_STATUS.FAILED,
+                ORDER_STATUS.PARTIAL,
+                ORDER_STATUS.CANCELED,
+            ].includes(order.status)) {
+                throw new BusinessRuleError(
+                    'Order requires financial reconciliation.',
+                    'FINANCIAL_REVIEW_REQUIRED'
+                );
+            }
+
+            order.status = ORDER_STATUS.COMPLETED;
+            order.refunded = false;
+            order.refundedAt = null;
+
+            await order.save({ session });
+
+            if (reDeductAmount > 0) {
+                await forcedDebitWallet({
+                    userId: order.userId,
+                    amount: reDeductAmount,
+                    reference: order._id,
+                    description: `Admin completion re-deduction for order #${order.orderNumber}`,
+                    session,
+                });
+            }
+
+        }, {
+            readConcern: { level: 'snapshot' },
+            writeConcern: { w: 'majority' },
+        });
+    } finally {
+        await session.endSession();
     }
-
-    order.status = ORDER_STATUS.COMPLETED;
-    await order.save();
 
     createAuditLog({
         actorId: ctx.actorId,
@@ -427,10 +512,13 @@ const completeOrder = async (orderId, adminId, auditContext = null) => {
         entityType: ENTITY_TYPES.ORDER,
         entityId: order._id,
         metadata: {
-            action: wasRefunded ? 'forced_complete_with_rededuction' : 'manual_complete',
+            action: reDeductAmount > 0
+                ? 'forced_complete_with_rededuction'
+                : 'manual_complete',
             previousStatus: before,
             newStatus: ORDER_STATUS.COMPLETED,
-            reDeducted: wasRefunded,
+            reDeducted: reDeductAmount > 0,
+            reDeductAmount,
         },
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,

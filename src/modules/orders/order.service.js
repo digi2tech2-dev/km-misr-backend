@@ -41,6 +41,8 @@ const isTransactionUnsupportedError = (err) => {
 };
 
 const shouldUseOrderTransactions = () => {
+    if (process.env.NODE_ENV === 'production') return true;
+
     const override = String(process.env.ORDER_CREATION_TRANSACTIONS || '').trim().toLowerCase();
     if (['false', '0', 'off', 'no'].includes(override)) return false;
     if (['true', '1', 'on', 'yes'].includes(override)) return true;
@@ -1003,7 +1005,8 @@ const _attemptCreateOrder = async (
     } catch (err) {
         await abortTransactionQuietly(session);
 
-        if (session && isTransactionUnsupportedError(err)) {
+        if (session && isTransactionUnsupportedError(err)
+            && process.env.NODE_ENV !== 'production') {
             endSessionQuietly(session);
             console.warn('[Order] MongoDB transactions are unavailable; retrying order creation without a session.');
             return _attemptCreateOrder(

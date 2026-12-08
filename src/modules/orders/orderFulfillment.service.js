@@ -53,25 +53,26 @@ const { notifyOrderCompleted, notifyOrderFailed } = require('../notifications/no
  * @returns {Promise<boolean>} true if refund was applied, false if already refunded
  */
 const refundFailedOrder = async (order) => {
-    // Compare-and-swap: only proceeds when refunded===false
-    const swapped = await Order.findOneAndUpdate(
-        { _id: order._id, refunded: false },
-        { $set: { refunded: true, refundedAt: new Date() } },
-        { new: true }
-    );
-
-    if (!swapped) {
-        // Already refunded by a concurrent call
-        return false;
-    }
-
-    // Execute the wallet refund inside its own session
     const session = await mongoose.startSession();
+
+    let refundApplied = false;
+    let refundWallet;
+    let refundCredit;
+    let totalRefund;
+
     try {
-        session.startTransaction({
-            readConcern: { level: 'snapshot' },
-            writeConcern: { w: 'majority' },
-        });
+        await session.withTransaction(async () => {
+            refundApplied = false;
+
+            const swapped = await Order.findOneAndUpdate(
+                { _id: order._id, refunded: false },
+                { $set: { refunded: true, refundedAt: new Date() } },
+                { new: true, session }
+            );
+
+            if (!swapped) return;
+
+            order = swapped;
 
         // ── Use the EXACT amounts originally deducted ────────────────────
         // NEVER do a live currency conversion. Exchange rates fluctuate.
@@ -90,17 +91,14 @@ const refundFailedOrder = async (order) => {
             && Math.abs((walletPortion + creditPortion) - chargedPortion) < 0.01;
 
         // Fallback: if split fields are 0 but chargedAmount exists, use it
-        const refundWallet = walletPortion > 0
+        refundWallet = walletPortion > 0
             ? (isLegacySplitRefund ? walletPortion + creditPortion : walletPortion)
             : (creditPortion > 0 ? creditPortion : Number(order.chargedAmount || 0));
-        const refundCredit = creditPortion;
-        const totalRefund = refundWallet;
+        refundCredit = creditPortion;
+        totalRefund = refundWallet;
 
-        if (totalRefund <= 0) {
-            // Nothing to refund — undo the CAS flag and bail
-            await Order.findByIdAndUpdate(order._id, { $set: { refunded: false, refundedAt: null } });
-            console.error(`[Fulfillment] refundFailedOrder: order ${order._id} has 0 refundable amount (walletDeducted=${order.walletDeducted}, chargedAmount=${order.chargedAmount})`);
-            return false;
+        if (!Number.isFinite(totalRefund) || totalRefund <= 0) {
+            throw new Error('NO_REFUNDABLE_AMOUNT');
         }
 
         await refundWalletAtomic({
@@ -112,7 +110,13 @@ const refundFailedOrder = async (order) => {
             session,
         });
 
-        await session.commitTransaction();
+            refundApplied = true;
+        }, {
+            readConcern: { level: 'snapshot' },
+            writeConcern: { w: 'majority' },
+        });
+
+        if (!refundApplied) return false;
 
         // Audit — fire-and-forget, after commit
         createAuditLog({
@@ -153,12 +157,10 @@ const refundFailedOrder = async (order) => {
         return true;
 
     } catch (err) {
-        if (session.inTransaction()) await session.abortTransaction();
-        // Undo the refunded=true flag so the next retry can attempt again
-        await Order.findByIdAndUpdate(order._id, { $set: { refunded: false, refundedAt: null } });
+        if (err.message === 'NO_REFUNDABLE_AMOUNT') return false;
         throw err;
     } finally {
-        try { session.endSession(); } catch (_) { /* already ended */ }
+        await session.endSession();
     }
 };
 const { getProviderAdapter } = require('../providers/adapters/adapter.factory');
@@ -203,10 +205,40 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
         return { order: null, placed: false, refunded: false };
     }
 
-    if (order.dealerSaleAttemptedAt) return { order, placed: false, refunded: false };
+    if (
+        order.dealerSaleAttemptedAt ||
+        order.providerPlacementAttemptedAt ||
+        order.providerOrderId ||
+        order.refunded ||
+        order.providerStatus === 'PLACEMENT_UNCERTAIN'
+    ) {
+        return { order, placed: false, refunded: false };
+    }
 
     // Guard: only attempt execution once
     if (order.status !== ORDER_STATUS.PROCESSING) {
+        return { order, placed: false, refunded: false };
+    }
+
+    const dispatchClaim = await Order.findOneAndUpdate(
+        {
+            _id: orderId,
+            status: ORDER_STATUS.PROCESSING,
+            refunded: false,
+            providerOrderId: null,
+            providerPlacementAttemptedAt: null,
+            dealerSaleAttemptedAt: null,
+            providerStatus: { $ne: 'PLACEMENT_UNCERTAIN' },
+        },
+        {
+            $set: {
+                providerPlacementAttemptedAt: new Date(),
+            },
+        },
+        { new: true }
+    );
+
+    if (!dispatchClaim) {
         return { order, placed: false, refunded: false };
     }
 
@@ -293,6 +325,25 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
             { $set: { dealerSaleAttemptedAt: new Date(), providerStatus: 'PLACEMENT_UNCERTAIN', lastCheckedAt: new Date() } });
         if (!claimed) return { order, placed: false, refunded: false };
     }
+    const dispatchReady = await Order.findOneAndUpdate(
+        {
+            _id: orderId,
+            status: ORDER_STATUS.PROCESSING,
+            refunded: false,
+            providerOrderId: null,
+        },
+        {
+            $set: {
+                providerStatus: 'PLACEMENT_UNCERTAIN',
+                lastCheckedAt: new Date(),
+            },
+        }
+    );
+
+    if (!dispatchReady) {
+        return { order, placed: false, refunded: false };
+    }
+
     let result;
     try {
         const orderParams = {
@@ -306,7 +357,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
         // Preserve the existing mapping precedence for other suppliers.
         result = await resolvedProvider.placeOrder(isBulalaOrder
             ? { ...mappedCustomerFields, ...orderParams }
-            : { ...orderParams, ...mappedCustomerFields });
+            : { ...mappedCustomerFields, ...orderParams });
     } catch (err) {
         // Classify the error: transient (network/timeout) vs hard rejection.
         //
@@ -349,7 +400,11 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
         }
     }
 
-    console.log(`[Fulfillment] Provider response for order ${orderId}:`, JSON.stringify(result));
+    console.log(`[Fulfillment] Provider response for order ${orderId}`, {
+        success: result?.success === true,
+        hasProviderOrderId: Boolean(result?.providerOrderId),
+        requiresManualReview: result?.requiresManualReview === true,
+    });
 
     // ── Interpret result ───────────────────────────────────────────────────────
     let newStatus;
@@ -552,7 +607,10 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
     // ─── END OF TOP-LEVEL CRASH GUARD ──────────────────────────────────────
     } catch (fatalErr) {
         const dispatched = await Order.findById(orderId).catch(() => null);
-        if (dispatched?.dealerSaleAttemptedAt) {
+        if (
+            dispatched?.dealerSaleAttemptedAt ||
+            dispatched?.providerPlacementAttemptedAt
+        ) {
             if (dispatched.status === ORDER_STATUS.PROCESSING) {
                 await Order.findByIdAndUpdate(orderId, { $set: { status: ORDER_STATUS.MANUAL_REVIEW } });
             }
@@ -617,46 +675,27 @@ const processOrderStatusResult = async (order, statusResult) => {
         const newRetry = order.retryCount + 1;
 
         if (newRetry >= MAX_RETRY_COUNT) {
-            // Exceeded retry limit → force-fail
-            await Order.findByIdAndUpdate(order._id, {
-                $set: {
-                    status: ORDER_STATUS.FAILED,
-                    providerStatus: providerStatus,
-                    providerRawResponse: statusResult.rawResponse,
-                    retryCount: newRetry,
-                    failedAt: now,
-                    lastCheckedAt: now,
+            const updated = await Order.findOneAndUpdate(
+                {
+                    _id: order._id,
+                    status: ORDER_STATUS.PROCESSING,
+                    refunded: false,
                 },
-            });
-
-            createAuditLog({
-                actorId: order.userId,
-                actorRole: ACTOR_ROLES.SYSTEM,
-                action: PROVIDER_ACTIONS.RETRY_LIMIT_EXCEEDED,
-                entityType: ENTITY_TYPES.ORDER,
-                entityId: order._id,
-                metadata: {
-                    orderId: order._id.toString(),
-                    providerOrderId: order.providerOrderId,
-                    retryCount: newRetry,
+                {
+                    $set: {
+                        status: ORDER_STATUS.MANUAL_REVIEW,
+                        providerStatus,
+                        providerRawResponse: statusResult.rawResponse,
+                        retryCount: newRetry,
+                        lastCheckedAt: now,
+                    },
                 },
-            });
-
-            createAuditLog({
-                actorId: order.userId,
-                actorRole: ACTOR_ROLES.SYSTEM,
-                action: ORDER_ACTIONS.FAILED,
-                entityType: ENTITY_TYPES.ORDER,
-                entityId: order._id,
-                metadata: { orderId: order._id.toString(), reason: 'RETRY_LIMIT_EXCEEDED' },
-            });
-
-            const freshOrder = await Order.findById(order._id);
-            await refundFailedOrder(freshOrder).catch((e) =>
-                console.error(`[Fulfillment] Refund error (retry limit) for ${order._id}:`, e.message)
+                { new: true }
             );
 
-            return { action: 'failed' };
+            return {
+                action: updated ? 'manual-review' : 'skipped',
+            };
         }
 
         // Not yet at limit — just update retry count and lastCheckedAt
@@ -924,6 +963,27 @@ const pollProcessingOrders = async (providerOverride = null) => {
     const stats = { checked: 0, completed: 0, failed: 0, pending: 0, manualReview: 0, errors: [] };
 
     // ── 1. Fetch ordinary provider IDs plus uncertain placement attempts ─────
+    const staleDispatchCutoff = new Date(Date.now() - 30 * 60 * 1000);
+
+    await Order.updateMany(
+        {
+            status: ORDER_STATUS.PROCESSING,
+            executionType: ORDER_EXECUTION_TYPES.AUTOMATIC,
+            refunded: false,
+            providerOrderId: null,
+            providerPlacementAttemptedAt: {
+                $lte: staleDispatchCutoff,
+            },
+            providerStatus: { $ne: 'PLACEMENT_UNCERTAIN' },
+        },
+        {
+            $set: {
+                status: ORDER_STATUS.MANUAL_REVIEW,
+                lastCheckedAt: new Date(),
+            },
+        }
+    );
+
     const processingOrders = await Order.find({
         status: ORDER_STATUS.PROCESSING,
         executionType: ORDER_EXECUTION_TYPES.AUTOMATIC,

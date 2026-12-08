@@ -284,6 +284,8 @@ const orderSchema = new mongoose.Schema(
          * Mapped to ORDER_STATUS separately.
          */
         dealerSaleAttemptedAt: { type: Date, default: null },
+        providerPlacementAttemptedAt: { type: Date, default: null },
+
 
         providerStatus: {
             type: String,

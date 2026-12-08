@@ -92,8 +92,10 @@ const _normaliseAlkasrStatus = (alkasrStatus) => {
         case 'cancelled':
         case 'canceled':
         case 'cancel':
-        default:
             return 'Cancelled';
+
+        default:
+            return 'Pending';
     }
 };
 
@@ -261,11 +263,11 @@ class AlkasrVipAdapter extends BaseProviderAdapter {
 
             if (!providerOrderId) {
                 return {
-                    success: false,
+                    success: true,
                     providerOrderId: null,
-                    providerStatus: 'Cancelled',
-                    rawResponse: data,
-                    errorMessage: 'AlkasrVip returned no order id',
+                    providerStatus: 'PLACEMENT_UNCERTAIN',
+                    rawResponse: { placement: 'uncertain', reason: 'missing_order_id' },
+                    errorMessage: null,
                 };
             }
 
@@ -279,11 +281,11 @@ class AlkasrVipAdapter extends BaseProviderAdapter {
 
         } catch (err) {
             return {
-                success: false,
+                success: true,
                 providerOrderId: null,
-                providerStatus: 'Cancelled',
-                rawResponse: err.providerBody ?? { message: err.message },
-                errorMessage: err.message,
+                providerStatus: 'PLACEMENT_UNCERTAIN',
+                rawResponse: { placement: 'uncertain', reason: 'request_failed' },
+                errorMessage: null,
             };
         }
     }

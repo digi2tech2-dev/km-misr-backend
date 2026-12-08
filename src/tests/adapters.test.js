@@ -230,7 +230,7 @@ describe('[2] TorosfonAdapter — placeOrder()', () => {
         expect(result.errorMessage).toMatch(/no order id/i);
     });
 
-    it('returns success=false on network error (never throws)', async () => {
+    it('keeps placement uncertain on network error (never throws)', async () => {
         const { adapter, client } = makeTorosAdapter();
         const networkErr = new Error('ECONNREFUSED');
         networkErr.providerBody = null;
@@ -406,22 +406,38 @@ describe('[5] AlkasrVipAdapter — placeOrder()', () => {
         expect(result.providerOrderId).toBeNull();
     });
 
-    it('returns success=false when order_id is absent from response', async () => {
+    it('keeps placement uncertain when order_id is absent', async () => {
         const { adapter, client } = makeAlkasrAdapter();
         client.get.mockResolvedValueOnce({ data: { status: 'wait' } });   // no order_id
         const result = await adapter.placeOrder({ productId: 'A1', amount: 1, playerId: 'uid999' });
-        expect(result.success).toBe(false);
-        expect(result.errorMessage).toMatch(/no order id/i);
+        expect(result).toMatchObject({
+            success: true,
+            providerOrderId: null,
+            providerStatus: 'PLACEMENT_UNCERTAIN',
+            rawResponse: {
+                placement: 'uncertain',
+                reason: 'missing_order_id',
+            },
+            errorMessage: null,
+        });
     });
 
-    it('returns success=false on network error (never throws)', async () => {
+    it('keeps placement uncertain on network error (never throws)', async () => {
         const { adapter, client } = makeAlkasrAdapter();
         const err = new Error('Timeout');
         err.providerBody = null;
         client.get.mockRejectedValueOnce(err);
         const result = await adapter.placeOrder({ productId: 'A1', amount: 1, playerId: 'uid999' });
-        expect(result.success).toBe(false);
-        expect(result.errorMessage).toMatch(/Timeout/);
+        expect(result).toMatchObject({
+            success: true,
+            providerOrderId: null,
+            providerStatus: 'PLACEMENT_UNCERTAIN',
+            rawResponse: {
+                placement: 'uncertain',
+                reason: 'request_failed',
+            },
+            errorMessage: null,
+        });
     });
 
     it('sends correct GET params to /client/api/newOrder/{productId}/params', async () => {
