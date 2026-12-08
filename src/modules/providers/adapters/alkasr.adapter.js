@@ -48,7 +48,7 @@
  * The adapter NEVER throws for placeOrder() — all failures return { success: false }.
  */
 
-const axios = require('axios');
+const safeProviderHttp = require('../../../shared/utils/safeProviderHttp');
 const { providerCatalogRequest } = require('./providerCatalogJson');
 const crypto = require('crypto');
 const { BaseProviderAdapter } = require('./base.adapter');
@@ -100,7 +100,7 @@ const _normaliseAlkasrStatus = (alkasrStatus) => {
 // ─── Axios client factory ─────────────────────────────────────────────────────
 
 const _buildClient = (baseURL, token, timeoutMs = DEFAULT_TIMEOUT_MS) => {
-    const client = axios.create({
+    const client = safeProviderHttp.create({
         baseURL,
         timeout: timeoutMs,
         headers: {

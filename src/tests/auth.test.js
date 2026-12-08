@@ -326,7 +326,7 @@ describe('[4] Login gates', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('[5] Login success', () => {
-    it('issues a JWT when verified + ACTIVE + correct password', async () => {
+    it('issues a JWT only after mandatory email OTP verification', async () => {
         const group = await createGroup({ name: 'Success', percentage: 0 });
         const user = await createCustomer({
             groupId: group._id,
@@ -341,7 +341,12 @@ describe('[5] Login success', () => {
         fresh.password = raw;
         await fresh.save();
 
-        const result = await login({ email: user.email, password: raw });
+        const sendSpy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
+        const challenge = await login({ email: user.email, password: raw });
+        expect(challenge.requires2FA).toBe(true);
+        expect(challenge.token).toBeUndefined();
+        const result = await verify2FA(challenge.tempToken, sendSpy.mock.calls[0][1]);
+        sendSpy.mockRestore();
         expect(result.token).toBeDefined();
         expect(typeof result.token).toBe('string');
         expect(result.token.split('.')).toHaveLength(3);   // JWT has 3 parts
@@ -376,81 +381,25 @@ describe('[6] Email OTP 2FA', () => {
         return fresh;
     };
 
-    const requestAndConfirmSetup = async (user) => {
-        const sendSpy = jest
-            .spyOn(emailService, 'sendTwoFactorOtpEmail')
-            .mockResolvedValue();
-
-        await generate2FASecret(user._id);
-        const plainOtp = sendSpy.mock.calls[0][1];
-        await enable2FA(user._id, plainOtp);
-        sendSpy.mockRestore();
-
-        return plainOtp;
-    };
-
-    it('requests a setup email OTP without enabling 2FA immediately', async () => {
+    it('rejects attempts to disable mandatory MFA', async () => {
         const user = await createVerifiedUserWithPassword();
-        const sendSpy = jest
-            .spyOn(emailService, 'sendTwoFactorOtpEmail')
-            .mockResolvedValue();
 
-        const before = Date.now();
-        const result = await generate2FASecret(user._id);
-        const after = Date.now();
-
-        expect(result.message).toMatch(/verification code sent/i);
-        expect(sendSpy).toHaveBeenCalledTimes(1);
-
-        const plainOtp = sendSpy.mock.calls[0][1];
-        expect(plainOtp).toMatch(/^\d{6}$/);
-
-        const updated = await User.findById(user._id)
-            .select('+twoFactorOtp +twoFactorOtpExpires');
-        expect(updated.isTwoFactorEnabled).toBe(false);
-        expect(updated.twoFactorOtp).toMatch(/^[a-f0-9]{64}$/);
-        expect(updated.twoFactorOtp).not.toBe(plainOtp);
-        expect(updated.twoFactorOtpExpires.getTime())
-            .toBeGreaterThanOrEqual(before + 5 * 60 * 1000);
-        expect(updated.twoFactorOtpExpires.getTime())
-            .toBeLessThanOrEqual(after + 5 * 60 * 1000);
+        await expect(require('../modules/auth/auth.service').disable2FA(user._id, { password }))
+            .rejects.toMatchObject({ code: 'MFA_REQUIRED' });
     });
 
-    it('confirms setup OTP before enabling 2FA and clears setup OTP fields', async () => {
+    it('rejects obsolete optional MFA setup endpoints', async () => {
         const user = await createVerifiedUserWithPassword();
-        const sendSpy = jest
-            .spyOn(emailService, 'sendTwoFactorOtpEmail')
-            .mockResolvedValue();
 
-        await generate2FASecret(user._id);
-        const plainOtp = sendSpy.mock.calls[0][1];
+        await expect(generate2FASecret(user._id))
+            .rejects.toMatchObject({ code: 'MFA_REQUIRED' });
 
-        const result = await enable2FA(user._id, plainOtp);
-
-        const updated = await User.findById(user._id)
-            .select('+twoFactorOtp +twoFactorOtpExpires');
-        expect(result.message).toMatch(/successfully enabled/i);
-        expect(updated.isTwoFactorEnabled).toBe(true);
-        expect(updated.twoFactorOtp).toBeNull();
-        expect(updated.twoFactorOtpExpires).toBeNull();
-    });
-
-    it('rejects an invalid setup OTP and keeps 2FA disabled', async () => {
-        const user = await createVerifiedUserWithPassword();
-        jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
-
-        await generate2FASecret(user._id);
-
-        await expect(enable2FA(user._id, '000000'))
-            .rejects.toMatchObject({ code: 'AUTHENTICATION_ERROR' });
-
-        const updated = await User.findById(user._id);
-        expect(updated.isTwoFactorEnabled).toBe(false);
+        await expect(enable2FA(user._id, '123456'))
+            .rejects.toMatchObject({ code: 'MFA_REQUIRED' });
     });
 
     it('login sends an email OTP, stores only its hash, and returns a temp token', async () => {
         const user = await createVerifiedUserWithPassword();
-        await requestAndConfirmSetup(user);
 
         const sendSpy = jest
             .spyOn(emailService, 'sendTwoFactorOtpEmail')
@@ -483,7 +432,6 @@ describe('[6] Email OTP 2FA', () => {
 
     it('verify2FA consumes a valid email OTP and returns a full JWT', async () => {
         const user = await createVerifiedUserWithPassword();
-        await requestAndConfirmSetup(user);
 
         const sendSpy = jest
             .spyOn(emailService, 'sendTwoFactorOtpEmail')
@@ -505,9 +453,8 @@ describe('[6] Email OTP 2FA', () => {
         expect(dbUser.twoFactorOtpExpires).toBeNull();
     });
 
-    it('verify2FA rejects an expired email OTP and clears it', async () => {
+    it('verify2FA rejects an expired email OTP', async () => {
         const user = await createVerifiedUserWithPassword();
-        await requestAndConfirmSetup(user);
 
         const sendSpy = jest
             .spyOn(emailService, 'sendTwoFactorOtpEmail')
@@ -526,7 +473,74 @@ describe('[6] Email OTP 2FA', () => {
         const dbUser = await User.findById(user._id)
             .select('+twoFactorOtp +twoFactorOtpExpires');
 
-        expect(dbUser.twoFactorOtp).toBeNull();
-        expect(dbUser.twoFactorOtpExpires).toBeNull();
+        expect(dbUser.twoFactorOtp).not.toBeNull();
+        expect(dbUser.twoFactorOtpExpires.getTime()).toBeLessThan(Date.now());
     });
+
+    it('requires MFA even for previously disabled accounts', async () => {
+        const user = await createVerifiedUserWithPassword();
+
+        await User.findByIdAndUpdate(user._id, {
+            isTwoFactorEnabled: false,
+        });
+
+        jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
+        const challenge = await login({ email: user.email, password });
+
+        expect(challenge.requires2FA).toBe(true);
+        expect(challenge.token).toBeUndefined();
+    });
+
+    it('blocks a challenge after five incorrect OTP attempts', async () => {
+        const user = await createVerifiedUserWithPassword();
+        const spy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
+        const challenge = await login({ email: user.email, password });
+        const correct = spy.mock.calls[0][1];
+        const wrong = correct === '000000' ? '111111' : '000000';
+
+        for (let i = 0; i < 5; i++) {
+            await expect(verify2FA(challenge.tempToken, wrong))
+                .rejects.toMatchObject({ code: 'AUTHENTICATION_ERROR' });
+        }
+
+        await expect(verify2FA(challenge.tempToken, correct))
+            .rejects.toMatchObject({ code: 'AUTHENTICATION_ERROR' });
+    });
+
+    it('consumes an OTP only once under concurrent requests', async () => {
+        const user = await createVerifiedUserWithPassword();
+        const spy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
+        const challenge = await login({ email: user.email, password });
+        const code = spy.mock.calls[0][1];
+
+        const results = await Promise.allSettled([
+            verify2FA(challenge.tempToken, code),
+            verify2FA(challenge.tempToken, code),
+        ]);
+
+        const successful = results.filter(r => r.status === 'fulfilled');
+        expect(successful).toHaveLength(1);
+
+        const payload = require('jsonwebtoken').decode(successful[0].value.token);
+        expect(payload.mfa).toBe(true);
+
+        await expect(verify2FA(challenge.tempToken, code))
+            .rejects.toMatchObject({ code: 'AUTHENTICATION_ERROR' });
+    });
+
+    it('limits repeated OTP issuance', async () => {
+        const user = await createVerifiedUserWithPassword();
+        const spy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
+        await login({ email: user.email, password });
+
+        await expect(login({ email: user.email, password }))
+            .rejects.toMatchObject({ code: 'OTP_RATE_LIMITED' });
+
+        expect(spy).toHaveBeenCalledTimes(1);
+    });
+
 });

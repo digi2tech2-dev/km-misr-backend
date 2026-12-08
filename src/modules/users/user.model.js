@@ -328,9 +328,31 @@ const userSchema = new mongoose.Schema(
         },
 
         /** Whether the user must complete email OTP verification to log in. */
+        authVersion: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+
+        twoFactorChallengeId: {
+            type: String,
+            select: false,
+            default: null,
+        },
+        twoFactorAttempts: {
+            type: Number,
+            select: false,
+            default: 0,
+        },
+        twoFactorLastSentAt: {
+            type: Date,
+            select: false,
+            default: null,
+        },
+
         isTwoFactorEnabled: {
             type: Boolean,
-            default: false,
+            default: true,
         },
 
         // ── Wallet ───────────────────────────────────────────────────────────
@@ -538,6 +560,25 @@ userSchema.virtual('profileCompletionRequired').get(function () {
     return Boolean(customerPhoneMissing || (this.googleId && !this.isProfileComplete));
 });
 
+// Revoke authentication when sensitive account data changes.
+userSchema.pre('save', function (next) {
+    if (!this.isNew && [
+        'password', 'email', 'role', 'status', 'deletedAt'
+    ].some(field => this.isModified(field))) {
+        this.$inc('authVersion', 1);
+        this.twoFactorOtp = null;
+        this.twoFactorOtpExpires = null;
+        this.twoFactorChallengeId = null;
+        this.twoFactorAttempts = 0;
+        this.twoFactorLastSentAt = null;
+        this.passwordResetToken = undefined;
+        this.passwordResetExpires = undefined;
+        this.profileCompletionToken = null;
+        this.profileCompletionTokenExpires = null;
+    }
+    next();
+});
+
 // ─── Pre-save Hook: Hash Password ────────────────────────────────────────────
 userSchema.pre('validate', function (next) {
     if (this.isNew && !this.referralCode) {
@@ -632,6 +673,11 @@ userSchema.methods.toSafeObject = function () {
         balance: walletSummary.walletBalance,
     });
     delete obj.password;
+    obj.isTwoFactorEnabled = true;
+    delete obj.authVersion;
+    delete obj.twoFactorChallengeId;
+    delete obj.twoFactorAttempts;
+    delete obj.twoFactorLastSentAt;
     delete obj.twoFactorOtp;
     delete obj.twoFactorOtpExpires;
     delete obj.profileCompletionToken;

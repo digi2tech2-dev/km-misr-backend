@@ -55,9 +55,10 @@ describe.each([
     test.each([longPrice, tinyPrice, '0.123456789', '0'])(
         'retains the complete numeric supplier price %s', async (price) => {
             jest.spyOn(Currency, 'findOne').mockResolvedValue({ isActive: true, platformRate: 1 });
-            const adapter = new Adapter({ apiToken: 'test', baseUrl: 'https://supplier.example.test' });
+            const adapter = new Adapter({ apiToken: 'test', baseUrl: 'https://supplier.example.com' });
             // Exercise real Axios response transformation with raw JSON, not an
             // already-decoded mock that could hide precision loss at the boundary.
+            adapter._client.interceptors.request.clear();
             adapter._client.defaults.adapter = async (config) => ({
                 config, status: 200, statusText: 'OK', headers: {},
                 data: `[{"id":365,"name":"Test","currency":"USD","${priceKey}":${price},"qty_values":{"min":1,"max":100}}]`,
@@ -96,8 +97,9 @@ test('accepts UTF-8 BOM, string prices and scientific numeric prices', () => {
 
 test('Brand One conversion preserves original source digits and converts beyond six places', async () => {
     jest.spyOn(Currency, 'findOne').mockResolvedValue({ isActive: true, platformRate: 50 });
-    const adapter = new BrandOneCardAdapter({ apiToken: 'test' });
-    adapter._client.defaults.adapter = async (config) => ({ config, status: 200, headers: {},
+    const adapter = new BrandOneCardAdapter({ apiToken: 'test', baseUrl: 'https://supplier.example.com' });
+    adapter._client.interceptors.request.clear();
+            adapter._client.defaults.adapter = async (config) => ({ config, status: 200, headers: {},
         data: '[{"id":365,"name":"Test","currency":"EGP","price":0.123456789}]' });
     const [dto] = await adapter.getProducts();
     expect(dto.rawPrice).toBe('0.00246913578');
@@ -109,10 +111,11 @@ test.each([
     ['brand-one-card', BrandOneCardAdapter],
 ])('%s keeps all source digits in sync writes and live-price cache', async (slug, Adapter) => {
     const provider = { _id: `precision-${slug}`, slug, name: slug, isActive: true,
-        apiToken: 'test', baseUrl: 'https://supplier.example.test' };
+        apiToken: 'test', baseUrl: 'https://supplier.example.com' };
     jest.spyOn(Currency, 'findOne').mockResolvedValue({ isActive: true, platformRate: 1 });
     const adapter = new Adapter(provider);
-    adapter._client.defaults.adapter = async (config) => ({ config, status: 200, headers: {},
+    adapter._client.interceptors.request.clear();
+            adapter._client.defaults.adapter = async (config) => ({ config, status: 200, headers: {},
         data: `[{"id":365,"name":"Test","currency":"USD","price":${longPrice}}]` });
     jest.spyOn(Provider, 'findById').mockResolvedValue(provider);
     const write = jest.spyOn(ProviderProduct, 'findOneAndUpdate').mockResolvedValue({ _id: 'pp-test' });

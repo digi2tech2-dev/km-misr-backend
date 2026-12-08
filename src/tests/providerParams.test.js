@@ -67,14 +67,14 @@ describe('AlkasrVipAdapter target extraction', () => {
 
     const makeAdapter = () => new AlkasrVipAdapter({
         name: 'alkasr',
-        baseUrl: 'https://alkasr.example.test',
+        baseUrl: 'https://alkasr.example.com',
         apiToken: 'token',
     });
 
     beforeEach(() => {
         mockClient = {
             get: jest.fn(),
-            interceptors: {
+            interceptors: { request: { use: jest.fn() },
                 response: {
                     use: jest.fn(),
                 },

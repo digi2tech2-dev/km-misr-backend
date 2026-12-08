@@ -12,10 +12,10 @@ const getMyProfile = catchAsync(async (req, res) => {
 });
 
 const updateMyProfile = catchAsync(async (req, res) => {
-    const { name, email, phone, username, password, country, currency, referralCode, refCode, ref, inviteCode } = req.body;
+    const { name, email, phone, username, password, currentPassword, country, currency, referralCode, refCode, ref, inviteCode } = req.body;
     const profile = req.profileCompletionOnly
         ? { phone, country, currency }
-        : { name, email, phone, username, password, country, currency, referralCode, refCode, ref, inviteCode };
+        : { name, email, phone, username, password, currentPassword, country, currency, referralCode, refCode, ref, inviteCode };
     const user = await userService.updateMyProfile(req.user._id, profile);
     sendSuccess(res, user, 'Profile updated successfully.');
 });

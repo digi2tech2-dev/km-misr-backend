@@ -263,7 +263,7 @@ router.post('/verify-2fa', authLimiter, verify2FAValidation, validate, authContr
 const authorize = require('../../shared/middlewares/authorize');
 const catchAsync = require('../../shared/utils/catchAsync');
 const { AdminSession, deviceLabel } = require('./adminSession');
-const adminOnly = [authenticate, authorize('ADMIN')];
+const adminOnly = [authenticate, authorize('ADMIN', 'SUPERVISOR')];
 
 router.get('/sessions', ...adminOnly, catchAsync(async (req, res) => {
     const sessions = await AdminSession.find({ userId: req.user._id, expiresAt: { $gt: new Date() } })

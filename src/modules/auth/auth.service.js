@@ -55,9 +55,9 @@ const PROFILE_COMPLETION_EXPIRY_MS = 15 * 60 * 1000;
 
 /** Sign full-session JWT for a user. */
 const { AdminSession } = require('./adminSession');
-const signToken = async (userId, role, agent) => {
-    const payload = { id: userId, role };
-    const session = role === ROLES.ADMIN ? new AdminSession({ userId, agent: String(agent || '').slice(0, 512) }) : null;
+const signToken = async (userId, role, agent, authVersion) => {
+    const payload = { id: userId, role, mfa: true, authVersion: authVersion ?? 0 };
+    const session = [ROLES.ADMIN, ROLES.SUPERVISOR].includes(role) ? new AdminSession({ userId, agent: String(agent || '').slice(0, 512) }) : null;
     if (session) payload.sid = String(session._id);
     const token = jwt.sign(payload, config.jwt.secret, { expiresIn: config.jwt.expiresIn });
     if (session) {
@@ -72,8 +72,8 @@ const signToken = async (userId, role, agent) => {
  * This token CANNOT be used to access authenticated routes —
  * the authenticate middleware rejects tokens with purpose '2fa-pending'.
  */
-const signTempToken = (userId) =>
-    jwt.sign({ id: userId, purpose: '2fa-pending' }, config.jwt.secret, {
+const signTempToken = (userId, challengeId, authVersion) =>
+    jwt.sign({ id: userId, purpose: '2fa-pending', challengeId, authVersion: authVersion ?? 0 }, config.jwt.secret, {
         expiresIn: '5m',
     });
 
@@ -103,11 +103,37 @@ const _generateTwoFactorOtp = () =>
 
 const _startTwoFactorChallenge = async (user, method = 'email') => {
     const plainOtp = _generateTwoFactorOtp();
-    const tempToken = signTempToken(user._id);
+    const challengeId = crypto.randomBytes(32).toString('hex');
+    const tempToken = signTempToken(user._id, challengeId, user.authVersion);
+    const now = new Date();
 
-    user.twoFactorOtp = _hashOtp(plainOtp);
-    user.twoFactorOtpExpires = new Date(Date.now() + TWO_FACTOR_OTP_EXPIRY_MS);
-    await user.save();
+    const issued = await User.updateOne({
+        _id: user._id,
+        $and: [{
+            $or: [
+                { authVersion: user.authVersion ?? 0 },
+                ...(user.authVersion ? [] : [{ authVersion: { $exists: false } }]),
+            ],
+        }],
+        status: USER_STATUS.ACTIVE,
+        deletedAt: null,
+        $or: [
+            { twoFactorLastSentAt: null },
+            { twoFactorLastSentAt: { $lte: new Date(now.getTime() - 60000) } },
+        ],
+    }, {
+        $set: {
+            twoFactorOtp: _hashOtp(plainOtp),
+            twoFactorOtpExpires: new Date(now.getTime() + TWO_FACTOR_OTP_EXPIRY_MS),
+            twoFactorChallengeId: challengeId,
+            twoFactorAttempts: 0,
+            twoFactorLastSentAt: now,
+        },
+    });
+
+    if (issued.modifiedCount !== 1) {
+        throw new AppError('Please wait before requesting another code.', 429, 'OTP_RATE_LIMITED');
+    }
     await emailService.sendTwoFactorOtpEmail(user, plainOtp);
 
     createAuditLog({
@@ -366,23 +392,7 @@ const login = async ({ email, password }, agent) => {
     }
 
     // ── Gate 4: Two-Factor Authentication ─────────────────────────────────────
-    if (user.isTwoFactorEnabled) {
-        return _startTwoFactorChallenge(user, 'email-password');
-    }
-
-    // ── 5. Issue full JWT ──────────────────────────────────────────────────────
-    const token = await signToken(user._id, user.role, agent);
-
-    createAuditLog({
-        actorId: user._id,
-        actorRole: ACTOR_ROLES[user.role] ?? user.role,
-        action: USER_ACTIONS.LOGIN_SUCCESS,
-        entityType: ENTITY_TYPES.USER,
-        entityId: user._id,
-        metadata: { email: user.email },
-    });
-
-    return { token, user: user.toSafeObject() };
+    return _startTwoFactorChallenge(user, 'email-password');
 };
 
 // ─── verifyEmail ──────────────────────────────────────────────────────────────
@@ -551,22 +561,7 @@ const loginWithGoogle = async (user, agent) => {
         };
     }
 
-    if (user.isTwoFactorEnabled) {
-        return _startTwoFactorChallenge(user, 'google');
-    }
-
-    const token = await signToken(user._id, user.role, agent);
-
-    createAuditLog({
-        actorId: user._id,
-        actorRole: ACTOR_ROLES[user.role] ?? user.role,
-        action: USER_ACTIONS.LOGIN_SUCCESS,
-        entityType: ENTITY_TYPES.USER,
-        entityId: user._id,
-        metadata: { email: user.email, method: 'google-oauth' },
-    });
-
-    return { status: 'LOGIN_COMPLETE', token, user: user.toSafeObject() };
+    return _startTwoFactorChallenge(user, 'google');
 };
 
 const completeGoogleProfile = async ({ completionToken, country, currency, phone }, agent) => {
@@ -614,22 +609,7 @@ const completeGoogleProfile = async ({ completionToken, country, currency, phone
     user.profileCompletionTokenExpires = null;
     await user.save();
 
-    if (user.isTwoFactorEnabled) {
-        return _startTwoFactorChallenge(user, user.googleId ? 'google-profile-completion' : 'email-profile-completion');
-    }
-
-    const token = await signToken(user._id, user.role, agent);
-
-    createAuditLog({
-        actorId: user._id,
-        actorRole: ACTOR_ROLES[user.role] ?? user.role,
-        action: USER_ACTIONS.LOGIN_SUCCESS,
-        entityType: ENTITY_TYPES.USER,
-        entityId: user._id,
-        metadata: { email: user.email, method: 'google-profile-completion' },
-    });
-
-    return { status: 'LOGIN_COMPLETE', token, user: user.toSafeObject() };
+    return _startTwoFactorChallenge(user, user.googleId ? 'google-profile-completion' : 'email-profile-completion');
 };
 
 // ─── generate2FASecret ────────────────────────────────────────────────────────
@@ -640,25 +620,8 @@ const completeGoogleProfile = async ({ completionToken, country, currency, phone
  * @param {string|ObjectId} userId
  * @returns {{ message: string }}
  */
-const generate2FASecret = async (userId) => {
-    const user = await User.findById(userId);
-    if (!user) throw new NotFoundError('User');
-
-    if (user.isTwoFactorEnabled) {
-        throw new BusinessRuleError(
-            '2FA is already enabled on this account.',
-            'ALREADY_2FA_ENABLED'
-        );
-    }
-
-    const plainOtp = _generateTwoFactorOtp();
-    user.twoFactorOtp = _hashOtp(plainOtp);
-    user.twoFactorOtpExpires = new Date(Date.now() + TWO_FACTOR_OTP_EXPIRY_MS);
-    await user.save();
-
-    await emailService.sendTwoFactorOtpEmail(user, plainOtp);
-
-    return { message: 'Verification code sent to email' };
+const generate2FASecret = async () => {
+    throw new AppError('Two-factor authentication is mandatory.', 403, 'MFA_REQUIRED');
 };
 
 // ─── enable2FA ────────────────────────────────────────────────────────────────
@@ -669,55 +632,8 @@ const generate2FASecret = async (userId) => {
  * @param {string|ObjectId} userId
  * @param {string} code
  */
-const enable2FA = async (userId, code) => {
-    const user = await User.findById(userId).select('+twoFactorOtp +twoFactorOtpExpires');
-    if (!user) throw new NotFoundError('User');
-
-    if (user.isTwoFactorEnabled) {
-        throw new BusinessRuleError(
-            '2FA is already enabled on this account.',
-            'ALREADY_2FA_ENABLED'
-        );
-    }
-
-    if (
-        !user.twoFactorOtp ||
-        !user.twoFactorOtpExpires ||
-        user.twoFactorOtpExpires.getTime() <= Date.now()
-    ) {
-        user.twoFactorOtp = null;
-        user.twoFactorOtpExpires = null;
-        await user.save();
-
-        throw new AuthenticationError(
-            '2FA setup verification has expired. Please request a new code.'
-        );
-    }
-
-    const isValid = _safeCompareHash(
-        _hashOtp(String(code).trim()),
-        user.twoFactorOtp
-    );
-
-    if (!isValid) {
-        throw new AuthenticationError('Invalid 2FA setup code. Please try again.');
-    }
-
-    user.isTwoFactorEnabled = true;
-    user.twoFactorOtp = null;
-    user.twoFactorOtpExpires = null;
-    await user.save();
-
-    createAuditLog({
-        actorId: user._id,
-        actorRole: ACTOR_ROLES[user.role] ?? user.role,
-        action: USER_ACTIONS.TWO_FACTOR_ENABLED,
-        entityType: ENTITY_TYPES.USER,
-        entityId: user._id,
-        metadata: { email: user.email },
-    });
-
-    return { message: '2FA has been successfully enabled.' };
+const enable2FA = async () => {
+    throw new AppError('Two-factor authentication is mandatory.', 403, 'MFA_REQUIRED');
 };
 
 // ─── disable2FA ───────────────────────────────────────────────────────────────
@@ -728,45 +644,8 @@ const enable2FA = async (userId, code) => {
  * @param {string|ObjectId} userId
  * @param {{ password?: string }} credentials
  */
-const disable2FA = async (userId, { password } = {}) => {
-    const user = await User.findById(userId).select('+password');
-    if (!user) throw new NotFoundError('User');
-
-    if (!user.isTwoFactorEnabled) {
-        throw new BusinessRuleError(
-            '2FA is not currently enabled on this account.',
-            'NOT_2FA_ENABLED'
-        );
-    }
-
-    // Require at least one proof of identity
-    let verified = false;
-
-    if (password && user.password) {
-        verified = await user.comparePassword(password);
-    }
-
-    if (!verified) {
-        throw new AuthenticationError(
-            'Invalid credentials. Provide a valid password to disable 2FA.'
-        );
-    }
-
-    user.isTwoFactorEnabled = false;
-    user.twoFactorOtp = null;
-    user.twoFactorOtpExpires = null;
-    await user.save();
-
-    createAuditLog({
-        actorId: user._id,
-        actorRole: ACTOR_ROLES[user.role] ?? user.role,
-        action: USER_ACTIONS.TWO_FACTOR_DISABLED,
-        entityType: ENTITY_TYPES.USER,
-        entityId: user._id,
-        metadata: { email: user.email },
-    });
-
-    return { message: '2FA has been successfully disabled.' };
+const disable2FA = async () => {
+    throw new AppError('Two-factor authentication cannot be disabled.', 403, 'MFA_REQUIRED');
 };
 
 // ─── verify2FA ────────────────────────────────────────────────────────────────
@@ -797,53 +676,59 @@ const verify2FA = async (tempToken, code, agent) => {
         throw new AuthenticationError('Invalid temporary token.');
     }
 
-    // 2. Load user + pending email OTP
-    const user = await User.findById(decoded.id).select('+twoFactorOtp +twoFactorOtpExpires');
+    if (typeof decoded.challengeId !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(decoded.challengeId)) {
+        throw new AuthenticationError('Invalid temporary token.');
+    }
+
+    if (!Number.isSafeInteger(decoded.authVersion) || decoded.authVersion < 0) {
+        throw new AuthenticationError('Invalid temporary token.');
+    }
+
+    const filter = {
+        _id: decoded.id,
+        status: USER_STATUS.ACTIVE,
+        deletedAt: null,
+        twoFactorChallengeId: decoded.challengeId,
+        $or: [
+            { authVersion: decoded.authVersion },
+            ...(decoded.authVersion === 0 ? [{ authVersion: { $exists: false } }] : []),
+        ],
+        twoFactorOtp: { $ne: null },
+        twoFactorOtpExpires: { $gt: new Date() },
+        twoFactorAttempts: { $lt: 5 },
+    };
+
+    const candidate = await User.findOne(filter);
+    if (!candidate || candidate.profileCompletionRequired) {
+        throw new AuthenticationError('Invalid or expired 2FA challenge.');
+    }
+
+    const hash = _hashOtp(String(code).trim());
+
+    const user = await User.findOneAndUpdate({
+        ...filter,
+        twoFactorOtpExpires: { $gt: new Date() },
+        twoFactorOtp: hash,
+    }, {
+        $set: {
+            twoFactorOtp: null,
+            twoFactorOtpExpires: null,
+            twoFactorChallengeId: null,
+            twoFactorAttempts: 0,
+            isTwoFactorEnabled: true,
+        },
+    }, { new: true });
+
     if (!user) {
-        throw new AuthenticationError('The user belonging to this token no longer exists.');
+        await User.updateOne(filter, {
+            $inc: { twoFactorAttempts: 1 },
+        });
+        throw new AuthenticationError('Invalid or expired 2FA code.');
     }
-
-    if (user.status === USER_STATUS.REJECTED) {
-        throw new AuthenticationError('Your account is blocked. Please contact customer support.');
-    }
-    if (user.status !== USER_STATUS.ACTIVE) {
-        throw new AuthenticationError('Your account is not active. Contact an administrator.');
-    }
-
-    if (!user.isTwoFactorEnabled) {
-        throw new AuthenticationError('2FA is not enabled for this account.');
-    }
-
-    if (
-        !user.twoFactorOtp ||
-        !user.twoFactorOtpExpires ||
-        user.twoFactorOtpExpires.getTime() <= Date.now()
-    ) {
-        user.twoFactorOtp = null;
-        user.twoFactorOtpExpires = null;
-        await user.save();
-
-        throw new AuthenticationError(
-            '2FA verification has expired. Please log in again.'
-        );
-    }
-
-    // 3. Verify email OTP code
-    const isValid = _safeCompareHash(
-        _hashOtp(String(code).trim()),
-        user.twoFactorOtp
-    );
-
-    if (!isValid) {
-        throw new AuthenticationError('Invalid 2FA code. Please try again.');
-    }
-
-    user.twoFactorOtp = null;
-    user.twoFactorOtpExpires = null;
-    await user.save();
 
     // 4. Issue full JWT
-    const fullToken = await signToken(user._id, user.role, agent);
+    const fullToken = await signToken(user._id, user.role, agent, user.authVersion);
 
     createAuditLog({
         actorId: user._id,

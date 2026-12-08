@@ -157,7 +157,7 @@ describe('Login blocking', () => {
         // createCustomer hashes the password via pre-save, so we must login with raw
         // Actually, createCustomer uses User.create which triggers the pre-save hook.
         // The password stored is hashed — the comparePassword method handles this.
-        const result = await login({ email: 'active@test.com', password: 'pass12345' });
+        const result = await require('./completeTestMfa')(() => login({ email: 'active@test.com', password: 'pass12345' }));
 
         expect(result.token).toBeDefined();
         expect(typeof result.token).toBe('string');
@@ -371,7 +371,7 @@ describe('Full lifecycle flows', () => {
         expect(activeUser.status).toBe(USER_STATUS.ACTIVE);
 
         // Now login should succeed (ACTIVE + verified)
-        const { token } = await login({ email, password });
+        const { token } = await require('./completeTestMfa')(() => login({ email, password }));
         expect(token).toBeDefined();
     });
 
@@ -387,7 +387,7 @@ describe('Full lifecycle flows', () => {
         });
 
         // Login works before rejection
-        const { token: beforeToken } = await login({ email, password: 'ValidPass@1' });
+        const { token: beforeToken } = await require('./completeTestMfa')(() => login({ email, password: 'ValidPass@1' }));
         expect(beforeToken).toBeDefined();
 
         // Admin rejects
@@ -417,7 +417,7 @@ describe('Full lifecycle flows', () => {
 
         // Admin re-approves
         await userService.approveUser(user._id, admin._id);
-        const { token } = await login({ email, password: 'ValidPass@1' });
+        const { token } = await require('./completeTestMfa')(() => login({ email, password: 'ValidPass@1' }));
         expect(token).toBeDefined();
     });
 });

@@ -21,7 +21,7 @@ const { normalizeProviderDecimalPrice } = require('../shared/utils/decimalPrecis
 const makeFakeAxios = (overrides = {}) => ({
     get: overrides.get ?? jest.fn(),
     post: overrides.post ?? jest.fn(),
-    interceptors: {
+    interceptors: { request: { use: jest.fn() },
         response: {
             use: jest.fn(),
         },
@@ -31,7 +31,7 @@ const makeFakeAxios = (overrides = {}) => ({
 const makeProvider = (overrides = {}) => ({
     name: 'Dealer API',
     slug: 'dealer-api',
-    baseUrl: 'https://dealer.example.test',
+    baseUrl: 'https://dealer.example.com',
     apiToken: 'test-secret',
     ...overrides,
 });

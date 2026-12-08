@@ -75,4 +75,26 @@ const walletLimiter = rateLimit({
     },
 });
 
-module.exports = { apiLimiter, compatApiLimiter, compatRateLimitHandler, authLimiter, walletLimiter };
+const passwordChangeLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    skip: req => req.body?.password === undefined,
+    keyGenerator: req => String(req.user._id),
+    message: {
+        success: false,
+        code: 'PASSWORD_CHANGE_RATE_LIMITED',
+        message: 'Too many password change attempts. Please try again after 15 minutes.',
+    },
+});
+
+module.exports = {
+    apiLimiter,
+    compatApiLimiter,
+    compatRateLimitHandler,
+    authLimiter,
+    walletLimiter,
+    passwordChangeLimiter,
+};

@@ -42,7 +42,7 @@ test('reset API requires admin and returns original appearance', async () => {
         const base = `http://127.0.0.1:${server.address().port}/api`;
         const noAuth = await fetch(`${base}/admin/theme/reset-default`, { method: 'POST' });
         expect([401, 403]).toContain(noAuth.status);
-        const token = jwt.sign({ id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' });
+        const token = jwt.sign({ mfa: true, authVersion: 0, id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' });
         const res = await fetch(`${base}/admin/theme/reset-default`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
         expect(res.status).toBe(200);
         expect((await res.json()).data.published).toBeNull();
@@ -56,7 +56,7 @@ test('admin uploads six images, publishes them and reads each uploaded image', a
     const server = await new Promise((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
     try {
         const base = `http://127.0.0.1:${server.address().port}`;
-        const token = jwt.sign({ id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' });
+        const token = jwt.sign({ mfa: true, authVersion: 0, id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' });
         const headers = { Authorization: `Bearer ${token}` };
         for (let index = 0; index < 6; index++) {
             const buffer = await sharp({ create: { width: 128, height: 128, channels: 3, background: { r: index * 20, g: 30, b: 80 } } }).png().toBuffer();

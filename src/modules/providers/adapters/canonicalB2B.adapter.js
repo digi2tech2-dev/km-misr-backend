@@ -4,7 +4,7 @@
  * Adapter for another deployment's Canonical B2B API. provider.baseUrl is the
  * complete canonical base (for example https://site.example/client/api).
  */
-const axios = require('axios');
+const safeProviderHttp = require('../../../shared/utils/safeProviderHttp');
 const { providerCatalogRequest } = require('./providerCatalogJson');
 const { BaseProviderAdapter } = require('./base.adapter');
 
@@ -56,7 +56,7 @@ class CanonicalB2BAdapter extends BaseProviderAdapter {
         if (!baseURL) throw new Error('[CanonicalB2B] provider.baseUrl is required');
         if (!token) throw new Error('[CanonicalB2B] api token (apiToken / apiKey) is required');
 
-        this._client = options.httpClient || axios.create({
+        this._client = options.httpClient || safeProviderHttp.create({
             baseURL,
             timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
             headers: {

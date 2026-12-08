@@ -124,6 +124,7 @@ const resolveUserNumber = require('../../shared/middlewares/resolveUserNumber');
 
 const router = Router();
 const adminOnly = authorize('ADMIN');
+const protectPrivilegedUser = require('../../shared/middlewares/protectPrivilegedUser');
 
 // ─── Auth guard — applied to every route in this router ──────────────────────
 router.use(authenticate);
@@ -206,7 +207,7 @@ router.get('/users/:id/product-visibility', requirePermission('VIEW_USERS'), res
         followsSupplier: percentage !== null && require('../users/userProductPriceFloor').resolveCustomPrice(product, overrides.get(String(product._id))?.priceOverride, percentage).usingSupplierPrice,
         billingMode: user.groupId?.billingMode || 'standard' })) });
 }));
-router.patch('/users/:id/product-api-visibility/:productId', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), catchAsync(async (req, res) => {
+router.patch('/users/:id/product-api-visibility/:productId', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, catchAsync(async (req, res) => {
     const mongoose = require('mongoose');
     const { User } = require('../users/user.model');
     const { Product } = require('../products/product.model');
@@ -218,7 +219,7 @@ router.patch('/users/:id/product-api-visibility/:productId', requirePermission('
     await Visibility.findOneAndUpdate({ userId: user._id, productId: product._id }, { $set: { isHiddenFromApi: req.body.hidden, updatedBy: req.user._id } }, { upsert: true, new: true, runValidators: true });
     return res.json({ success: true, data: { hidden: req.body.hidden } });
 }));
-router.patch('/users/:id/product-price/:productId', requirePermission('MANAGE_USERS'), requirePermission('MANAGE_PRODUCTS'), resolveUserNumber('id'), catchAsync(async (req, res) => {
+router.patch('/users/:id/product-price/:productId', requirePermission('MANAGE_USERS'), requirePermission('MANAGE_PRODUCTS'), resolveUserNumber('id'), protectPrivilegedUser, catchAsync(async (req, res) => {
     const mongoose = require('mongoose');
     const Decimal = require('decimal.js');
     const { User } = require('../users/user.model');
@@ -239,7 +240,7 @@ router.patch('/users/:id/product-price/:productId', requirePermission('MANAGE_US
         entityType: ENTITY_TYPES.USER, entityId: user._id, metadata: { operation: 'user_product_price', productId: String(product._id), priceOverride: raw } });
     return res.json({ success: true, data: { priceOverride: row.priceOverride } });
 }));
-router.patch('/users/:id/product-visibility/:productId', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), catchAsync(async (req, res) => {
+router.patch('/users/:id/product-visibility/:productId', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, catchAsync(async (req, res) => {
     const mongoose = require('mongoose');
     const { User } = require('../users/user.model');
     const { Product } = require('../products/product.model');
@@ -253,21 +254,21 @@ router.patch('/users/:id/product-visibility/:productId', requirePermission('MANA
 }));
 router.post('/users/adjust-debt', adminOnly, walletLimiter, validateBody(schemas.debtAdjustment), walletCtrl.adjustDebt);
 router.get('/users/:id', requirePermission('VIEW_USERS'), resolveUserNumber('id'), usersCtrl.getUserById);
-router.patch('/users/:id', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), validateBody(schemas.updateUser), usersCtrl.updateUser);
-router.delete('/users/:id', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), usersCtrl.deleteUser);
+router.patch('/users/:id', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, validateBody(schemas.updateUser), usersCtrl.updateUser);
+router.delete('/users/:id', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, usersCtrl.deleteUser);
 // approve / reject / restore — specific actions must come BEFORE /:id pattern
-router.patch('/users/:id/approve', requirePermission('CONFIRM_ACCOUNTS'), resolveUserNumber('id'), usersCtrl.approveUser);
-router.patch('/users/:id/reject', requirePermission('CONFIRM_ACCOUNTS'), resolveUserNumber('id'), usersCtrl.rejectUser);
-router.patch('/users/:id/restore', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), usersCtrl.restoreUser);
+router.patch('/users/:id/approve', requirePermission('CONFIRM_ACCOUNTS'), resolveUserNumber('id'), protectPrivilegedUser, usersCtrl.approveUser);
+router.patch('/users/:id/reject', requirePermission('CONFIRM_ACCOUNTS'), resolveUserNumber('id'), protectPrivilegedUser, usersCtrl.rejectUser);
+router.patch('/users/:id/restore', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, usersCtrl.restoreUser);
 // Phase 4 gap-bridged routes
 router.patch('/users/:id/role', adminOnly, resolveUserNumber('id'), validateBody(schemas.updateUserRole), usersCtrl.updateUserRole);
-router.patch('/users/:id/currency', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), validateBody(schemas.updateUserCurrency), usersCtrl.updateUserCurrency);
-router.patch('/users/:id/credit-limit', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), validateBody(schemas.updateCreditLimit), usersCtrl.updateUserCreditLimit);
+router.patch('/users/:id/currency', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, validateBody(schemas.updateUserCurrency), usersCtrl.updateUserCurrency);
+router.patch('/users/:id/credit-limit', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, validateBody(schemas.updateCreditLimit), usersCtrl.updateUserCreditLimit);
 router.get('/users/:id/quota', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), usersCtrl.getUserQuota);
-router.patch('/users/:id/quota', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), validateBody(schemas.updateUserQuota), usersCtrl.updateUserQuota);
-router.post('/users/:id/quota/reset', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), validateBody(schemas.resetUserQuota), usersCtrl.resetUserQuota);
-router.post('/users/:id/reset-password', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), validateBody(schemas.resetUserPassword), usersCtrl.resetUserPassword);
-router.patch('/users/:id/avatar', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), avatarUpload.single('avatar'), usersCtrl.updateUserAvatar);
+router.patch('/users/:id/quota', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, validateBody(schemas.updateUserQuota), usersCtrl.updateUserQuota);
+router.post('/users/:id/quota/reset', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, validateBody(schemas.resetUserQuota), usersCtrl.resetUserQuota);
+router.post('/users/:id/reset-password', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, validateBody(schemas.resetUserPassword), usersCtrl.resetUserPassword);
+router.patch('/users/:id/avatar', requirePermission('MANAGE_USERS'), resolveUserNumber('id'), protectPrivilegedUser, avatarUpload.single('avatar'), usersCtrl.updateUserAvatar);
 router.patch('/users/:id/permissions', adminOnly, resolveUserNumber('id'), validateBody(schemas.updateUserPermissions), usersCtrl.updateUserPermissions);
 router.get('/referrals/agents', adminOnly, validateQuery(schemas.listReferralAgentsQuery), catchAsync(async (req, res) => {
     const result = await referralDashboardSvc.listAdminReferralAgents(req.query);
@@ -379,9 +380,9 @@ router.get('/orders/:id', requirePermission('MANAGE_ORDERS'), ordersCtrl.getOrde
 
 router.get('/wallets', requirePermission('MANAGE_WALLET'), walletCtrl.listWallets);
 router.get('/wallets/:userId/transactions', requirePermission('MANAGE_WALLET'), resolveUserNumber('userId'), walletCtrl.getTransactionHistory);
-router.post('/wallets/:userId/add', requirePermission('MANAGE_WALLET'), resolveUserNumber('userId'), walletLimiter, validateBody(schemas.walletAdjustment), walletCtrl.addFunds);
-router.post('/wallets/:userId/deduct', requirePermission('MANAGE_WALLET'), resolveUserNumber('userId'), walletLimiter, validateBody(schemas.walletAdjustment), walletCtrl.deductFunds);
-router.put('/wallets/:userId/set', requirePermission('MANAGE_WALLET'), resolveUserNumber('userId'), walletLimiter, validateBody(schemas.walletSetBalance), walletCtrl.setBalance);
+router.post('/wallets/:userId/add', requirePermission('MANAGE_WALLET'), resolveUserNumber('userId'), protectPrivilegedUser, walletLimiter, validateBody(schemas.walletAdjustment), walletCtrl.addFunds);
+router.post('/wallets/:userId/deduct', requirePermission('MANAGE_WALLET'), resolveUserNumber('userId'), protectPrivilegedUser, walletLimiter, validateBody(schemas.walletAdjustment), walletCtrl.deductFunds);
+router.put('/wallets/:userId/set', requirePermission('MANAGE_WALLET'), resolveUserNumber('userId'), protectPrivilegedUser, walletLimiter, validateBody(schemas.walletSetBalance), walletCtrl.setBalance);
 router.get('/wallets/:userId', requirePermission('MANAGE_WALLET'), resolveUserNumber('userId'), walletCtrl.getWallet);
 
 // ═══════════════════════════════════════════════════════════════════════════════

@@ -24,7 +24,7 @@ test('admin HTTP persists settings; anonymous/customer/supervisor without produc
     const adminSession = await AdminSession.create({ userId: admin._id, expiresAt: new Date(Date.now() + 600000) });
     const app = require('../app');
     const server = await new Promise(resolve => { const instance = app.listen(0, () => resolve(instance)); });
-    const headers = user => ({ Authorization: `Bearer ${jwt.sign({ id: String(user._id), ...(user.role === 'ADMIN' ? { sid: String(adminSession._id) } : {}) }, config.jwt.secret, { expiresIn: '10m' })}`, 'Content-Type': 'application/json' });
+    const headers = user => ({ Authorization: `Bearer ${jwt.sign({ mfa: true, authVersion: 0, id: String(user._id), ...(user.role === 'ADMIN' ? { sid: String(adminSession._id) } : {}) }, config.jwt.secret, { expiresIn: '10m' })}`, 'Content-Type': 'application/json' });
     const url = `http://127.0.0.1:${server.address().port}/api/providers/${provider.id}/coin-settings`;
     try {
         expect((await fetch(url)).status).toBe(401);
@@ -39,7 +39,27 @@ test('admin HTTP persists settings; anonymous/customer/supervisor without produc
         expect(invalid.status).toBe(400);
         const { User } = require('../modules/users/user.model');
         await User.updateOne({ _id: customer._id }, { $set: { role: 'SUPERVISOR', permissions: ['MANAGE_SUPPLIERS'] } });
-        const denied = await fetch(url, { method: 'PUT', headers: headers(customer), body: JSON.stringify(initial) });
+        const supervisorSession = await AdminSession.create({
+            userId: customer._id,
+            expiresAt: new Date(Date.now() + 600000),
+        });
+
+        const supervisorHeaders = {
+            Authorization: `Bearer ${jwt.sign({
+                id: String(customer._id),
+                role: 'SUPERVISOR',
+                authVersion: 0,
+                mfa: true,
+                sid: String(supervisorSession._id),
+            }, config.jwt.secret, { expiresIn: '10m' })}`,
+            'Content-Type': 'application/json',
+        };
+
+        const denied = await fetch(url, {
+            method: 'PUT',
+            headers: supervisorHeaders,
+            body: JSON.stringify(initial),
+        });
         expect(denied.status).toBe(403);
     } finally { await new Promise(resolve => server.close(resolve)); }
 });
@@ -63,8 +83,8 @@ beforeAll(connectTestDB);
 afterAll(disconnectTestDB);
 beforeEach(async () => {
     await clearCollections();
-    provider = await Provider.create({ name: 'Bulala', slug: 'coin-recharge', adapterType: 'dealer-api', baseUrl: 'https://bulala.example.test', apiToken: 'fake' });
-    client = { get: jest.fn().mockImplementation(async (_path, options) => ({ data: { code: 200, data: { userId: options.params.userId } } })), post: jest.fn(), interceptors: { response: { use: jest.fn() } } };
+    provider = await Provider.create({ name: 'Bulala', slug: 'coin-recharge', adapterType: 'dealer-api', baseUrl: 'https://bulala.example.com', apiToken: 'fake' });
+    client = { get: jest.fn().mockImplementation(async (_path, options) => ({ data: { code: 200, data: { userId: options.params.userId } } })), post: jest.fn(), interceptors: { request: { use: jest.fn() }, response: { use: jest.fn() } } };
     axios.create.mockReturnValue(client);
 });
 

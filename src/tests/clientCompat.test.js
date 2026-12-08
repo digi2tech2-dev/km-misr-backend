@@ -572,7 +572,7 @@ describe('Client compatibility API orders', () => {
 
         const jwt = require('jsonwebtoken');
         const config = require('../config/config');
-        const websiteToken = jwt.sign({ id: String(reseller._id) }, config.jwt.secret, { expiresIn: '10m' });
+        const websiteToken = jwt.sign({ mfa: true, authVersion: 0, id: String(reseller._id) }, config.jwt.secret, { expiresIn: '10m' });
         const website = await rawGet('/api/products', { Authorization: `Bearer ${websiteToken}` });
         expect(website.status).toBe(200);
         expect(website.body.data.map((item) => String(item._id))).toEqual(expect.arrayContaining([String(globallyHidden._id), String(customerHidden._id)]));
@@ -588,7 +588,7 @@ describe('Client compatibility API orders', () => {
 
         const { createAdmin } = require('./testHelpers');
         const admin = await createAdmin();
-        const adminToken = jwt.sign({ id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' });
+        const adminToken = jwt.sign({ mfa: true, authVersion: 0, id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' });
         const update = await fetch(`${baseUrl}/api/admin/users/${reseller._id}/product-api-visibility/${customerHidden._id}`, {
             method: 'PATCH', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden: false }),
         });

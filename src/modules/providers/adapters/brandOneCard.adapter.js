@@ -1,6 +1,6 @@
 'use strict';
 
-const axios = require('axios');
+const safeProviderHttp = require('../../../shared/utils/safeProviderHttp');
 const { providerCatalogRequest } = require('./providerCatalogJson');
 const { BaseProviderAdapter } = require('./base.adapter');
 const { Currency } = require('../../currency/currency.model');
@@ -18,7 +18,7 @@ class BrandOneCardAdapter extends BaseProviderAdapter {
         super(provider, options);
         const token = this._resolveToken();
         if (!token) throw new Error('[BrandOneCard] api token is required');
-        this._client = options.httpClient || axios.create({
+        this._client = options.httpClient || safeProviderHttp.create({
             baseURL: String(provider.baseUrl || 'https://api.brand-one-card.com').replace(/\/+$/, ''),
             timeout: options.timeoutMs ?? 180_000,
             headers: { 'api-token': token, Accept: 'application/json' },

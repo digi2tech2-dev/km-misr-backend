@@ -1,6 +1,6 @@
 'use strict';
 
-const axios = require('axios');
+const safeProviderHttp = require('../../../shared/utils/safeProviderHttp');
 const { BaseProviderAdapter } = require('./base.adapter');
 const { extractTargetId } = require('./providerParams.helper');
 const { normalizeProviderDecimalPrice } = require('../../../shared/utils/decimalPrecision');
@@ -144,7 +144,7 @@ class DealerApiError extends Error {
 }
 
 const buildClient = (baseURL, timeoutMs = DEFAULT_TIMEOUT_MS) => {
-    const client = axios.create({
+    const client = safeProviderHttp.create({
         baseURL,
         timeout: timeoutMs,
         headers: {

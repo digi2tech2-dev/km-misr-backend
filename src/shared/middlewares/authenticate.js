@@ -31,7 +31,7 @@ const authenticate = catchAsync(async (req, res, next) => {
     const decoded = jwt.verify(token, config.jwt.secret);
 
     // 2b. Reject 2FA-pending tokens — these must be consumed via /verify-2fa only
-    if (decoded.purpose === '2fa-pending') {
+    if (decoded.purpose || decoded.mfa !== true) {
         throw new AuthenticationError(
             '2FA verification required. Please complete login via the /verify-2fa endpoint.'
         );
@@ -39,8 +39,13 @@ const authenticate = catchAsync(async (req, res, next) => {
 
     // 3. Confirm user still exists
     const currentUser = await User.findById(decoded.id);
-    if (!currentUser) {
+    if (!currentUser || currentUser.deletedAt) {
         throw new AuthenticationError('The user belonging to this token no longer exists.');
+    }
+
+    if (!Number.isSafeInteger(decoded.authVersion) ||
+        decoded.authVersion !== (currentUser.authVersion ?? 0)) {
+        throw new AuthenticationError('Session expired. Please sign in again.');
     }
 
     // 4. Status gate — only ACTIVE users can use authenticated routes
@@ -65,7 +70,7 @@ const authenticate = catchAsync(async (req, res, next) => {
     }
 
     // 5. Attach to request
-    if (currentUser.role === 'ADMIN') {
+    if (['ADMIN', 'SUPERVISOR'].includes(currentUser.role)) {
         await require('../../modules/auth/adminSession').requireSession(currentUser._id, decoded.sid);
         req.adminSessionId = decoded.sid;
     }

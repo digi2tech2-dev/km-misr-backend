@@ -585,7 +585,7 @@ describe('Google profile completion', () => {
         fresh.password = 'SecurePass@1';
         await fresh.save();
 
-        const result = await login({ email: fresh.email, password: 'SecurePass@1' });
+        const result = await require('./completeTestMfa')(() => login({ email: fresh.email, password: 'SecurePass@1' }));
         expect(result.token).toBeDefined();
         expect(result.user.referralCode).toBe(fresh.referralCode);
     });
@@ -635,8 +635,7 @@ describe('Google profile completion', () => {
             profileCompletedAt: new Date(),
         });
 
-        const result = await loginWithGoogle(user);
-        expect(result.status).toBe('LOGIN_COMPLETE');
+        const result = await require('./completeTestMfa')(() => loginWithGoogle(user));
         expect(result.token).toBeDefined();
     });
 
@@ -676,13 +675,13 @@ describe('Google profile completion', () => {
         });
         const callbackResult = await loginWithGoogle(user);
 
-        const completed = await completeGoogleProfile({ phone: '+12025550101',
+        const completed = await require('./completeTestMfa')(() => completeGoogleProfile({ phone: '+12025550101',
             completionToken: callbackResult.completionToken,
             country: 'eg',
             currency: 'usd',
-        });
+        }));
 
-        expect(completed.status).toBe('LOGIN_COMPLETE');
+        expect(completed.token).toBeDefined();
         expect(completed.token).toBeDefined();
         expect(completed.user.profileCompletionRequired).toBe(false);
 

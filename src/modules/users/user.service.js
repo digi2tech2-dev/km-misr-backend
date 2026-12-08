@@ -116,8 +116,18 @@ const approveUser = async (targetUserId, adminId, auditContext = null) => {
                 verified: true,
                 approvedBy: adminId,
                 approvedAt: new Date(),
+                twoFactorOtp: null,
+                twoFactorOtpExpires: null,
+                twoFactorChallengeId: null,
+                twoFactorAttempts: 0,
+                twoFactorLastSentAt: null,
+                profileCompletionToken: null,
+                profileCompletionTokenExpires: null,
             },
+            $inc: { authVersion: 1 },
             $unset: {
+                passwordResetToken: '',
+                passwordResetExpires: '',
                 emailVerificationToken: '',
                 emailVerificationExpires: '',
                 rejectedBy: '',
@@ -257,6 +267,7 @@ const updateMyProfile = async (userId, {
     phone,
     username,
     password,
+    currentPassword,
     country,
     currency,
     referralCode,
@@ -264,9 +275,40 @@ const updateMyProfile = async (userId, {
     ref,
     inviteCode,
 }) => {
-    const user = await User.findById(userId);
+    const user = await User.findById(userId).select('+password');
     if (!user) throw new NotFoundError('User');
     const wasProfileCompletionRequired = user.profileCompletionRequired;
+
+    const emailChanging = email !== undefined &&
+        String(email).trim().toLowerCase() !== String(user.email).toLowerCase();
+
+    if (emailChanging) {
+        throw new AppError(
+            'Email changes require a verified recovery process. Please contact support.',
+            403,
+            'EMAIL_CHANGE_VERIFICATION_REQUIRED'
+        );
+    }
+
+    if (password !== undefined) {
+        if (!user.password) {
+            throw new AppError(
+                'This account uses Google sign-in. Please contact support.',
+                403,
+                'GOOGLE_ACCOUNT_PASSWORD_CHANGE'
+            );
+        }
+
+        if (typeof currentPassword !== 'string' ||
+            !currentPassword ||
+            !(await user.comparePassword(currentPassword))) {
+            throw new AppError(
+                'Current password is incorrect.',
+                403,
+                'INVALID_CURRENT_PASSWORD'
+            );
+        }
+    }
 
     if (name !== undefined) user.name = name;
     if (email !== undefined) user.email = email;

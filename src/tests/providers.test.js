@@ -27,7 +27,7 @@ beforeEach(async () => {
 
 const makeProvider = (overrides = {}) => Provider.create({
     name: `DealerProvider-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    baseUrl: 'https://dealer.example.test',
+    baseUrl: 'https://dealer.example.com',
     apiKey: 'test-secret',
     isActive: true,
     ...overrides,

@@ -12,6 +12,8 @@ const { createUpload } = require('../../shared/middlewares/upload');
 const avatarUpload = createUpload('avatars');
 const resolveUserNumber = require('../../shared/middlewares/resolveUserNumber');
 
+const protectPrivilegedUser = require('../../shared/middlewares/protectPrivilegedUser');
+
 const router = Router();
 
 // All user routes require authentication
@@ -31,7 +33,9 @@ router.get('/me', userController.getMyProfile);
  * @desc   Update own profile (name, email, phone, username, password)
  * @access Any authenticated user
  */
-router.patch('/me', updateMyProfileValidation, validate, userController.updateMyProfile);
+const { passwordChangeLimiter } = require('../../shared/middlewares/rateLimiter');
+
+router.patch('/me', passwordChangeLimiter, updateMyProfileValidation, validate, userController.updateMyProfile);
 
 /**
  * @route  PATCH /api/users/me/avatar
@@ -64,7 +68,7 @@ router.get('/:id', authorize('ADMIN', 'SUPERVISOR'), requirePermission('VIEW_USE
  * @access Admin
  * @note   Activation lifecycle is handled via /approve and /reject endpoints
  */
-router.patch('/:id', authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE_USERS'), resolveUserNumber(), updateUserValidation, validate, userController.updateUser);
+router.patch('/:id', authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE_USERS'), resolveUserNumber(), protectPrivilegedUser, updateUserValidation, validate, userController.updateUser);
 
 // ── Admin: Activation Lifecycle ───────────────────────────────────────────────
 
@@ -73,14 +77,14 @@ router.patch('/:id', authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE
  * @desc   Approve account (PENDING or REJECTED → ACTIVE)
  * @access Admin
  */
-router.patch('/:id/approve', authorize('ADMIN', 'SUPERVISOR'), requirePermission('CONFIRM_ACCOUNTS'), resolveUserNumber(), userController.approveUser);
+router.patch('/:id/approve', authorize('ADMIN', 'SUPERVISOR'), requirePermission('CONFIRM_ACCOUNTS'), resolveUserNumber(), protectPrivilegedUser, userController.approveUser);
 
 /**
  * @route  PATCH /api/users/:id/reject
  * @desc   Reject account (PENDING or ACTIVE → REJECTED)
  * @access Admin
  */
-router.patch('/:id/reject', authorize('ADMIN', 'SUPERVISOR'), requirePermission('CONFIRM_ACCOUNTS'), resolveUserNumber(), userController.rejectUser);
+router.patch('/:id/reject', authorize('ADMIN', 'SUPERVISOR'), requirePermission('CONFIRM_ACCOUNTS'), resolveUserNumber(), protectPrivilegedUser, userController.rejectUser);
 
 // ── Admin: Quantity-Only Billing ─────────────────────────────────────────────
 
@@ -89,13 +93,13 @@ router.patch('/:id/reject', authorize('ADMIN', 'SUPERVISOR'), requirePermission(
  * @desc   Reset quantityUsed to 0 after offline settlement
  * @access Admin
  */
-router.post('/:id/reset-quantity', authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE_USERS'), resolveUserNumber(), userController.resetQuantity);
+router.post('/:id/reset-quantity', authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE_USERS'), resolveUserNumber(), protectPrivilegedUser, userController.resetQuantity);
 
 /**
  * @route  PATCH /api/users/:id/quantity-limit
  * @desc   Update quantityLimit for a user
  * @access Admin
  */
-router.patch('/:id/quantity-limit', authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE_USERS'), resolveUserNumber(), userController.updateQuantityLimit);
+router.patch('/:id/quantity-limit', authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE_USERS'), resolveUserNumber(), protectPrivilegedUser, userController.updateQuantityLimit);
 
 module.exports = router;
