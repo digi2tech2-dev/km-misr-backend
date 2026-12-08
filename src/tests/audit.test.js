@@ -489,7 +489,7 @@ describe('[6] Integration – Auth events', () => {
 
     it('register creates USER_REGISTERED log', async () => {
         const email = `reg-${Date.now()}@test.com`;
-        await register({ name: 'New User', email, password: 'ValidPass@1' });
+        await register({ phone: '+12025550101', name: 'New User', email, password: 'ValidPass@1' });
         await flushAudit();
 
         const log = await AuditLog.findOne({ action: USER_ACTIONS.REGISTERED }).lean();

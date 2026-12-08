@@ -60,7 +60,7 @@ describe('referral identity', () => {
         await seedCurrency();
         await createGroup({ name: 'Default', percentage: 0 });
 
-        const result = await register({
+        const result = await register({ phone: '+12025550101',
             name: 'Alice',
             email: `alice-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -163,7 +163,7 @@ describe('email signup referral relationship', () => {
         await seedCurrency();
         await createGroup({ name: 'NoReferralGroup', percentage: 0 });
 
-        const result = await register({
+        const result = await register({ phone: '+12025550101',
             name: 'No Referral',
             email: `no-referral-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -181,12 +181,12 @@ describe('email signup referral relationship', () => {
         await seedCurrency();
         const defaultGroup = await createGroup({ name: 'DefaultPricing', percentage: 10 });
         const referrerGroup = await createGroup({ name: 'ReferrerPricing', percentage: 1 });
-        const referrer = await createCustomer({
+        const referrer = await createCustomer({ referralEnabled: true,
             groupId: referrerGroup._id,
             email: `referrer-${Date.now()}@example.com`,
         });
 
-        const result = await register({
+        const result = await register({ phone: '+12025550101',
             name: 'Referred User',
             email: `referred-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -205,22 +205,22 @@ describe('email signup referral relationship', () => {
     it('rejects invalid, inactive, deleted, and self referral codes', async () => {
         await seedCurrency();
         const group = await createGroup({ name: 'RejectReferralGroup', percentage: 0 });
-        const inactive = await createCustomer({
+        const inactive = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             status: USER_STATUS.PENDING,
             email: `inactive-${Date.now()}@example.com`,
         });
-        const deleted = await createCustomer({
+        const deleted = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             deletedAt: new Date(),
             email: `deleted-${Date.now()}@example.com`,
         });
-        const self = await createCustomer({
+        const self = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `self-${Date.now()}@example.com`,
         });
 
-        await expect(register({
+        await expect(register({ phone: '+12025550101',
             name: 'Invalid',
             email: `invalid-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -228,7 +228,7 @@ describe('email signup referral relationship', () => {
             referralCode: 'BADCODE',
         })).rejects.toMatchObject({ code: 'REFERRAL_CODE_INVALID' });
 
-        await expect(register({
+        await expect(register({ phone: '+12025550101',
             name: 'Inactive',
             email: `inactive-target-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -236,7 +236,7 @@ describe('email signup referral relationship', () => {
             referralCode: inactive.referralCode,
         })).rejects.toMatchObject({ code: 'REFERRAL_OWNER_INACTIVE' });
 
-        await expect(register({
+        await expect(register({ phone: '+12025550101',
             name: 'Deleted',
             email: `deleted-target-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -244,7 +244,7 @@ describe('email signup referral relationship', () => {
             referralCode: deleted.referralCode,
         })).rejects.toMatchObject({ code: 'REFERRAL_CODE_INVALID' });
 
-        await expect(register({
+        await expect(register({ phone: '+12025550101',
             name: 'Self',
             email: self.email,
             password: 'SecurePass@1',
@@ -291,7 +291,7 @@ describe('Google OAuth referral preservation', () => {
 
     it('links a new Google user to a valid referral once', async () => {
         const group = await createGroup({ name: 'GoogleReferralGroup', percentage: 0 });
-        const referrer = await createCustomer({
+        const referrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `google-referrer-${Date.now()}@example.com`,
         });
@@ -315,7 +315,7 @@ describe('Google OAuth referral preservation', () => {
 
     it('does not assign a new referrer to existing Google or email-linked users', async () => {
         const group = await createGroup({ name: 'ExistingGoogleGroup', percentage: 0 });
-        const referrer = await createCustomer({
+        const referrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `existing-referrer-${Date.now()}@example.com`,
         });
@@ -348,7 +348,7 @@ describe('Google profile completion', () => {
     it('completes country/currency for an OAuth-referred user without changing safe fields', async () => {
         await seedCurrency();
         const group = await createGroup({ name: 'CompletionGroup', percentage: 0 });
-        const referrer = await createCustomer({
+        const referrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `completion-referrer-${Date.now()}@example.com`,
         });
@@ -395,7 +395,7 @@ describe('Google profile completion', () => {
     it('does not let a normal email user assign a referral through profile update', async () => {
         await seedCurrency();
         const group = await createGroup({ name: 'EmailExploitGroup', percentage: 0 });
-        const referrer = await createCustomer({
+        const referrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `profile-referrer-${Date.now()}@example.com`,
         });
@@ -420,7 +420,7 @@ describe('Google profile completion', () => {
     it('does not let missing country/currency or an old Google account authorize referral assignment', async () => {
         await seedCurrency();
         const group = await createGroup({ name: 'OldGoogleExploitGroup', percentage: 0 });
-        const referrer = await createCustomer({
+        const referrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `old-google-referrer-${Date.now()}@example.com`,
         });
@@ -450,11 +450,11 @@ describe('Google profile completion', () => {
     it('rejects browser substitution of a different referral code during completion', async () => {
         await seedCurrency();
         const group = await createGroup({ name: 'SubstitutionGroup', percentage: 0 });
-        const originalReferrer = await createCustomer({
+        const originalReferrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `original-referrer-${Date.now()}@example.com`,
         });
-        const attackerReferrer = await createCustomer({
+        const attackerReferrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `attacker-referrer-${Date.now()}@example.com`,
         });
@@ -479,7 +479,7 @@ describe('Google profile completion', () => {
 
     it('does not regenerate referralCode on repeated save or allow profile mutation of referral identity', async () => {
         const group = await createGroup({ name: 'ImmutabilityGroup', percentage: 0 });
-        const referrer = await createCustomer({
+        const referrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `immutability-referrer-${Date.now()}@example.com`,
         });
@@ -511,11 +511,11 @@ describe('Google profile completion', () => {
     it('concurrent completion cannot overwrite referral data', async () => {
         await seedCurrency();
         const group = await createGroup({ name: 'ConcurrentCompletionGroup', percentage: 0 });
-        const firstReferrer = await createCustomer({
+        const firstReferrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `first-concurrent-referrer-${Date.now()}@example.com`,
         });
-        const secondReferrer = await createCustomer({
+        const secondReferrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `second-concurrent-referrer-${Date.now()}@example.com`,
         });
@@ -541,11 +541,11 @@ describe('Google profile completion', () => {
         await seedCurrency({ code: 'USD' });
         await seedCurrency({ code: 'EUR', symbol: 'EUR', name: 'Euro', isActive: false });
         const group = await createGroup({ name: 'InactiveCurrencyGroup', percentage: 0 });
-        const referrer = await createCustomer({
+        const referrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `immutable-referrer-${Date.now()}@example.com`,
         });
-        const otherReferrer = await createCustomer({
+        const otherReferrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `other-referrer-${Date.now()}@example.com`,
         });
@@ -575,6 +575,7 @@ describe('Google profile completion', () => {
         const group = await createGroup({ name: 'LoginRegressionGroup', percentage: 0 });
         const user = await createCustomer({
             groupId: group._id,
+            phone: '+12025550102',
             email: `login-regression-${Date.now()}@example.com`,
             password: 'SecurePass@1',
             verified: true,
@@ -626,6 +627,7 @@ describe('Google profile completion', () => {
         const group = await createGroup({ name: 'ExistingCompleteGoogleGroup', percentage: 0 });
         const user = await createCustomer({
             groupId: group._id,
+            phone: '+12025550102',
             email: `existing-complete-google-${Date.now()}@example.com`,
             googleId: 'existing-complete-google',
             country: 'EG',
@@ -662,7 +664,7 @@ describe('Google profile completion', () => {
     it('successful Google completion marks the user complete and preserves referral assignment', async () => {
         await seedCurrency();
         const group = await createGroup({ name: 'TokenCompletionReferralGroup', percentage: 0 });
-        const referrer = await createCustomer({
+        const referrer = await createCustomer({ referralEnabled: true,
             groupId: group._id,
             email: `token-completion-referrer-${Date.now()}@example.com`,
         });
@@ -674,7 +676,7 @@ describe('Google profile completion', () => {
         });
         const callbackResult = await loginWithGoogle(user);
 
-        const completed = await completeGoogleProfile({
+        const completed = await completeGoogleProfile({ phone: '+12025550101',
             completionToken: callbackResult.completionToken,
             country: 'eg',
             currency: 'usd',
@@ -695,7 +697,7 @@ describe('Google profile completion', () => {
         await seedCurrency();
         await createGroup({ name: 'TokenRejectionGroup', percentage: 0 });
 
-        await expect(completeGoogleProfile({
+        await expect(completeGoogleProfile({ phone: '+12025550101',
             completionToken: 'not-a-real-token',
             country: 'EG',
             currency: 'USD',
@@ -709,7 +711,7 @@ describe('Google profile completion', () => {
             { _id: expiredUser._id },
             { $set: { profileCompletionTokenExpires: new Date(Date.now() - 1000) } }
         );
-        await expect(completeGoogleProfile({
+        await expect(completeGoogleProfile({ phone: '+12025550101',
             completionToken: expiredResult.completionToken,
             country: 'EG',
             currency: 'USD',
@@ -719,12 +721,12 @@ describe('Google profile completion', () => {
             email: `reused-token-google-${Date.now()}@example.com`,
         }), { intent: 'signup' });
         const reusedResult = await loginWithGoogle(reusedUser);
-        await completeGoogleProfile({
+        await completeGoogleProfile({ phone: '+12025550101',
             completionToken: reusedResult.completionToken,
             country: 'EG',
             currency: 'USD',
         });
-        await expect(completeGoogleProfile({
+        await expect(completeGoogleProfile({ phone: '+12025550101',
             completionToken: reusedResult.completionToken,
             country: 'EG',
             currency: 'USD',

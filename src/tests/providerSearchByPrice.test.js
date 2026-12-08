@@ -29,7 +29,7 @@ test('admin HTTP requires three characters and returns sorted supplier prices', 
     const server = await new Promise((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
     try {
         const base = `http://127.0.0.1:${server.address().port}/api/admin/provider-products`;
-        const headers = { Authorization: `Bearer ${jwt.sign({ id: String(admin._id) }, config.jwt.secret, { expiresIn: '10m' })}` };
+        const headers = { Authorization: `Bearer ${jwt.sign({ id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' })}` };
         expect((await fetch(`${base}?search=di&sortBy=price`, { headers })).status).toBe(400);
         const response = await fetch(`${base}?search=dia&sortBy=price&isActive=true`, { headers });
         expect(response.status).toBe(200);

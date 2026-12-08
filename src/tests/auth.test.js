@@ -51,7 +51,7 @@ beforeEach(async () => {
 /** Create a group + register a new user, return { user, rawToken }. */
 const registerUser = async () => {
     await createGroup({ name: 'Default', percentage: 0 });
-    const result = await register({
+    const result = await register({ phone: '+12025550101',
         name: 'Test User',
         email: `test-${Date.now()}@example.com`,
         password: 'SecurePass@1',
@@ -82,7 +82,7 @@ describe('[1] Registration', () => {
     });
 
     it('creates a new user with verified=false and ACTIVE status', async () => {
-        const { user } = await register({
+        const { user } = await register({ phone: '+12025550101',
             name: 'Alice',
             email: `alice-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -98,7 +98,7 @@ describe('[1] Registration', () => {
     });
 
     it('stores a HASHED token (not raw) in the DB', async () => {
-        const { user } = await register({
+        const { user } = await register({ phone: '+12025550101',
             name: 'Bob',
             email: `bob-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -113,7 +113,7 @@ describe('[1] Registration', () => {
 
     it('sets expiry ~24 hours in the future', async () => {
         const before = Date.now();
-        const { user } = await register({
+        const { user } = await register({ phone: '+12025550101',
             name: 'Charlie',
             email: `charlie-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -132,14 +132,14 @@ describe('[1] Registration', () => {
 
     it('throws ConflictError if email already registered', async () => {
         const email = `dup-${Date.now()}@example.com`;
-        await register({ name: 'D1', email, password: 'SecurePass@1' });
+        await register({ phone: '+12025550101', name: 'D1', email, password: 'SecurePass@1' });
         await expect(
-            register({ name: 'D2', email, password: 'AnotherPass@1' })
+            register({ phone: '+12025550101', name: 'D2', email, password: 'AnotherPass@1' })
         ).rejects.toMatchObject({ code: 'CONFLICT' });
     });
 
     it('does NOT return a JWT token at registration', async () => {
-        const result = await register({
+        const result = await register({ phone: '+12025550101',
             name: 'Eve',
             email: `eve-${Date.now()}@example.com`,
             password: 'SecurePass@1',
@@ -256,7 +256,7 @@ describe('[4] Login gates', () => {
     });
 
     it('blocks login when email is not verified (even though ACTIVE)', async () => {
-        await register({ name: 'Unverified', email, password });
+        await register({ phone: '+12025550101', name: 'Unverified', email, password });
         // Don't verify — status is ACTIVE but verified=false
 
         await expect(login({ email, password }))
@@ -332,6 +332,7 @@ describe('[5] Login success', () => {
             groupId: group._id,
             status: USER_STATUS.ACTIVE,
             verified: true,
+            phone: '+12025550102',
         });
 
         // Re-set password via the model's pre-save hook
@@ -365,6 +366,7 @@ describe('[6] Email OTP 2FA', () => {
             groupId: group._id,
             status: USER_STATUS.ACTIVE,
             verified: true,
+            phone: '+12025550102',
         });
 
         const fresh = await User.findById(user._id);

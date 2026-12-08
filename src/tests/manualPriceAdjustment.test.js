@@ -51,7 +51,7 @@ test('admin HTTP saves the exact signed adjustment and returns it after reload',
     const server = await new Promise((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
     try {
         const base = `http://127.0.0.1:${server.address().port}/api`;
-        const headers = { Authorization: `Bearer ${jwt.sign({ id: String(admin._id) }, config.jwt.secret, { expiresIn: '10m' })}`, 'Content-Type': 'application/json' };
+        const headers = { Authorization: `Bearer ${jwt.sign({ id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' })}`, 'Content-Type': 'application/json' };
         const create = await fetch(`${base}/admin/products/from-provider`, { method: 'POST', headers, body: JSON.stringify({ providerProductId: String(pp._id), name: 'HTTP item', pricingMode: 'sync', enableManualPrice: true, manualPriceAdjustment: '-1.000000000123456789' }) });
         expect(create.status).toBe(201);
         const created = (await create.json()).data;

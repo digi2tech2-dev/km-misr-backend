@@ -80,7 +80,7 @@ const uniqueEmail = () =>
 /** Register and return the created user. Requires a group to exist first. */
 const registerUser = async () => {
     await createGroup({ name: 'Standard', percentage: 0 });
-    return register({ name: 'Jane Doe', email: uniqueEmail(), password: 'ValidPass@1' });
+    return register({ phone: '+12025550101', name: 'Jane Doe', email: uniqueEmail(), password: 'ValidPass@1' });
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -107,7 +107,7 @@ describe('Registration', () => {
     it('newly registered user cannot log in immediately (unverified email)', async () => {
         await createGroup({ name: 'StandardGr', percentage: 0 });
         const email = uniqueEmail();
-        await register({ name: 'Jane', email, password: 'ValidPass@1' });
+        await register({ phone: '+12025550101', name: 'Jane', email, password: 'ValidPass@1' });
 
         await expect(
             login({ email, password: 'ValidPass@1' })
@@ -151,7 +151,7 @@ describe('Login blocking', () => {
     it('ACTIVE user can log in and receives a JWT', async () => {
         await createCustomer({
             groupId: group._id, status: USER_STATUS.ACTIVE,
-            email: 'active@test.com', password: 'pass12345'
+            email: 'active@test.com', password: 'pass12345', phone: '+12025550102'
         });
 
         // createCustomer hashes the password via pre-save, so we must login with raw
@@ -362,7 +362,7 @@ describe('Full lifecycle flows', () => {
     it('register → verify email → login succeeds with JWT', async () => {
         const email = uniqueEmail();
         const password = 'ValidPass@1';
-        await register({ name: 'User', email, password });
+        await register({ phone: '+12025550101', name: 'User', email, password });
 
         // Set verified=true as if user clicked the email link
         await User.findOneAndUpdate({ email }, { verified: true });
@@ -383,6 +383,7 @@ describe('Full lifecycle flows', () => {
             status: USER_STATUS.ACTIVE,
             email,
             password: 'ValidPass@1',
+            phone: '+12025550103',
         });
 
         // Login works before rejection
@@ -400,7 +401,7 @@ describe('Full lifecycle flows', () => {
 
     it('register → reject → login blocked → re-approve → login succeeds', async () => {
         const email = uniqueEmail();
-        await register({ name: 'User', email, password: 'ValidPass@1' });
+        await register({ phone: '+12025550101', name: 'User', email, password: 'ValidPass@1' });
 
         // Set verified=true as if user clicked the email link
         await User.findOneAndUpdate({ email }, { verified: true });

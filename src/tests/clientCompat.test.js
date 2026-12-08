@@ -544,7 +544,7 @@ describe('Client compatibility API products and content', () => {
 
 describe('Client compatibility API orders', () => {
     test('hides products from the API globally or for one customer and blocks direct ordering', async () => {
-        const { reseller, token } = await createApiReseller({ token: 'visibility-first' });
+        const { reseller, token } = await createApiReseller({ token: 'visibility-first', userOverrides: { phone: '+12025550101' } });
         const { token: otherToken } = await createApiReseller({ token: 'visibility-other' });
         const globallyHidden = await createCompatProduct();
         await require('../modules/products/product.service').updateProduct(globallyHidden._id, { hideFromApi: true });
@@ -588,7 +588,7 @@ describe('Client compatibility API orders', () => {
 
         const { createAdmin } = require('./testHelpers');
         const admin = await createAdmin();
-        const adminToken = jwt.sign({ id: String(admin._id) }, config.jwt.secret, { expiresIn: '10m' });
+        const adminToken = jwt.sign({ id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' });
         const update = await fetch(`${baseUrl}/api/admin/users/${reseller._id}/product-api-visibility/${customerHidden._id}`, {
             method: 'PATCH', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden: false }),
         });

@@ -225,7 +225,7 @@ describe('Auto-assign highest percentage group on registration', () => {
         await groupService.createGroup({ name: 'Silver', percentage: 10 });
         const gold = await groupService.createGroup({ name: 'Gold', percentage: 20 });
 
-        const { user } = await register({
+        const { user } = await register({ phone: '+12025550101',
             name: 'New User',
             email: uniqueEmail(),
             password: 'ValidPass@1',
@@ -240,7 +240,7 @@ describe('Auto-assign highest percentage group on registration', () => {
     it('assigns the single existing group when only one exists', async () => {
         const only = await groupService.createGroup({ name: 'Only', percentage: 5 });
 
-        const { user } = await register({
+        const { user } = await register({ phone: '+12025550101',
             name: 'Lone User',
             email: uniqueEmail(),
             password: 'ValidPass@1',
@@ -255,7 +255,7 @@ describe('Auto-assign highest percentage group on registration', () => {
         const g30 = await groupService.createGroup({ name: 'Tier30', percentage: 30 });
         const g15 = await groupService.createGroup({ name: 'Tier15', percentage: 15 });
 
-        const { user } = await register({
+        const { user } = await register({ phone: '+12025550101',
             name: 'Picker',
             email: uniqueEmail(),
             password: 'ValidPass@1',
@@ -268,7 +268,7 @@ describe('Auto-assign highest percentage group on registration', () => {
     it('throws NO_GROUPS_AVAILABLE when no active groups exist', async () => {
         // No groups seeded — clearCollections ran in beforeEach
         await expect(
-            register({ name: 'Ghost', email: uniqueEmail(), password: 'ValidPass@1' })
+            register({ phone: '+12025550101', name: 'Ghost', email: uniqueEmail(), password: 'ValidPass@1' })
         ).rejects.toMatchObject({
             code: 'NO_GROUPS_AVAILABLE',
             statusCode: 422,
@@ -284,7 +284,7 @@ describe('Auto-assign highest percentage group on registration', () => {
         await Group.create({ name: 'Dormant', percentage: 10, isActive: false });
 
         await expect(
-            register({ name: 'Ghost', email: uniqueEmail(), password: 'ValidPass@1' })
+            register({ phone: '+12025550101', name: 'Ghost', email: uniqueEmail(), password: 'ValidPass@1' })
         ).rejects.toMatchObject({ code: 'NO_GROUPS_AVAILABLE' });
     });
 });

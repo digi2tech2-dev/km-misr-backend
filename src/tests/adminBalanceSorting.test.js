@@ -40,7 +40,7 @@ test('admin HTTP filters active, highest balance, debtors and deleted customers'
     const server = await new Promise((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
     try {
         const base = `http://127.0.0.1:${server.address().port}/api/admin/users`;
-        const headers = { Authorization: `Bearer ${jwt.sign({ id: String(admin._id) }, config.jwt.secret, { expiresIn: '10m' })}` };
+        const headers = { Authorization: `Bearer ${jwt.sign({ id: String(admin._id), sid: await require('./adminTestSession')(admin) }, config.jwt.secret, { expiresIn: '10m' })}` };
         const get = async (path) => { const response = await fetch(`${base}${path}`, { headers }); expect(response.status).toBe(200); return response.json(); };
         const all = await get('?role=CUSTOMER');
         expect(all.data.map((u) => String(u._id))).toEqual(expect.arrayContaining([String(active._id), String(debt._id)]));

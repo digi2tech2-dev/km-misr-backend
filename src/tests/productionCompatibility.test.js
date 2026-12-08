@@ -204,7 +204,14 @@ describe('production compatibility contracts', () => {
         const stillPending = await targetService.updateTargetOrderStatus(order._id, 'PENDING', admin._id);
         expect(stillPending.status).toBe(TARGET_ORDER_STATUS.PENDING);
 
-        const approved = await targetService.updateTargetOrderStatus(order._id, 'APPROVED', admin._id);
+        await expect(
+            targetService.updateTargetOrderStatus(order._id, 'APPROVED', admin._id)
+        ).rejects.toMatchObject({ code: 'TARGET_PAYOUT_PROOF_REQUIRED' });
+
+        const approved = await targetService.approveTargetOrder(
+            order._id, admin._id, null, 'uploads/targets/payout-proof.png'
+        );
+        expect(approved.payoutProof).toBe('uploads/targets/payout-proof.png');
         expect(approved.status).toBe(TARGET_ORDER_STATUS.APPROVED);
 
         await expect(

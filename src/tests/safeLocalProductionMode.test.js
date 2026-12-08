@@ -35,12 +35,12 @@ describe('SAFE_LOCAL_PRODUCTION_MODE', () => {
 
     test('skips schedulers and WhatsApp initialization when enabled', async () => {
         jest.resetModules();
-        jest.doMock('../app', () => ({ listen: jest.fn((_port, callback) => { callback(); return { close: jest.fn() }; }) }));
+        jest.doMock('../app', () => ({ listen: jest.fn((_port, _host, callback) => { callback(); return { close: jest.fn() }; }) }));
         const { startServer } = require('../server');
         const config = require('../config/config');
         config.safeLocalProductionMode = true;
         const dependencies = {
-            appInstance: { listen: jest.fn((_port, callback) => { callback(); return { close: jest.fn() }; }) },
+            appInstance: { listen: jest.fn((_port, _host, callback) => { callback(); return { close: jest.fn() }; }) },
             connectDatabase: jest.fn().mockResolvedValue(),
             fulfillment: { start: jest.fn(), stop: jest.fn() },
             providerSync: { start: jest.fn(), stop: jest.fn() },
@@ -49,6 +49,9 @@ describe('SAFE_LOCAL_PRODUCTION_MODE', () => {
             exitOnFailure: false,
         };
         await startServer(dependencies);
+        expect(dependencies.appInstance.listen).toHaveBeenCalledWith(
+            expect.anything(), '127.0.0.1', expect.any(Function)
+        );
         expect(dependencies.fulfillment.start).not.toHaveBeenCalled();
         expect(dependencies.providerSync.start).not.toHaveBeenCalled();
         expect(dependencies.whatsapp.initializeWhatsAppClient).not.toHaveBeenCalled();
@@ -61,7 +64,7 @@ describe('SAFE_LOCAL_PRODUCTION_MODE', () => {
         const config = require('../config/config');
         config.safeLocalProductionMode = false;
         const dependencies = {
-            appInstance: { listen: jest.fn((_port, callback) => { callback(); return { close: jest.fn() }; }) },
+            appInstance: { listen: jest.fn((_port, _host, callback) => { callback(); return { close: jest.fn() }; }) },
             connectDatabase: jest.fn().mockResolvedValue(),
             fulfillment: { start: jest.fn(), stop: jest.fn() },
             providerSync: { start: jest.fn(), stop: jest.fn() },
@@ -70,6 +73,9 @@ describe('SAFE_LOCAL_PRODUCTION_MODE', () => {
             exitOnFailure: false,
         };
         await startServer(dependencies);
+        expect(dependencies.appInstance.listen).toHaveBeenCalledWith(
+            expect.anything(), '127.0.0.1', expect.any(Function)
+        );
         expect(dependencies.fulfillment.start).toHaveBeenCalledTimes(1);
         expect(dependencies.providerSync.start).toHaveBeenCalledTimes(1);
         expect(dependencies.whatsapp.initializeWhatsAppClient).toHaveBeenCalledTimes(1);

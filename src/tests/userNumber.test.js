@@ -141,7 +141,7 @@ test('email and Google registrations share the customer sequence', async () => {
     jest.spyOn(User, 'findOne').mockResolvedValue(null);
     const { register } = require('../modules/auth/auth.service');
     const { resolveGoogleUser } = require('../modules/auth/googleOAuth.service');
-    const emailResult = await register({ name: 'Email Customer', email: 'email@example.com', password: 'Test-password-123' });
+    const emailResult = await register({ name: 'Email Customer', email: 'email@example.com', password: 'Test-password-123', phone: '+12025550101' });
     const googleResult = await resolveGoogleUser({ id: 'google-test-id', email: 'google@example.com', displayName: 'Google Customer' });
     expect(emailResult.user.id).toBe(100);
     expect(googleResult.user.toSafeObject().id).toBe(101);
@@ -177,7 +177,7 @@ test('user routes accept numeric IDs and retain authentication and permission ch
     const jwt = require('jsonwebtoken');
     const config = require('../config/config');
     const admin = customer({ role: ROLES.ADMIN, status: 'ACTIVE', verified: true });
-    const target = customer({ userNumber: 100, status: 'ACTIVE', verified: true });
+    const target = customer({ userNumber: 100, status: 'ACTIVE', verified: true, phone: '+12025550102' });
     jest.spyOn(User, 'findById').mockImplementation((id) => String(id) === admin._id.toString()
         ? Promise.resolve(admin)
         : { select: () => ({ populate: async () => target }) });
@@ -199,7 +199,18 @@ test('user routes accept numeric IDs and retain authentication and permission ch
     try {
         expect((await get()).status).toBe(401);
         expect(find).not.toHaveBeenCalled();
-        const token = jwt.sign({ id: admin._id.toString(), role: 'ADMIN' }, config.jwt.secret);
+        const { AdminSession } = require('../modules/auth/adminSession');
+        jest.spyOn(AdminSession, 'findOne').mockImplementation(query => ({
+            lean: async () => (
+                String(query._id) === String(admin._id) &&
+                String(query.userId) === String(admin._id)
+            ) ? {
+                userId: admin._id,
+                lastActive: new Date(),
+                expiresAt: new Date(Date.now() + 600000)
+            } : null
+        }));
+        const token = jwt.sign({ id: admin._id.toString(), sid: String(admin._id), role: 'ADMIN' }, config.jwt.secret);
         const result = await get(token);
         expect(result.status).toBe(200);
         expect(result.body.data.id).toBe(100);
