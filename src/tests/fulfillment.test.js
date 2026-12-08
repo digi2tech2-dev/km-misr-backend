@@ -1116,3 +1116,139 @@ describe('Provider status race safety', () => {
         })).toBe(0);
     });
 });
+
+
+describe('Quantity-only automatic refund safety', () => {
+    it('returns quota exactly once without crediting wallet', async () => {
+        const { customer } = await createCustomerWithGroup(
+            {
+                walletBalance: 200,
+                quantityLimit: 100,
+                quantityUsed: 30,
+            },
+            { billingMode: 'quantity_only' }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+            billingModeSnapshot: 'quantity_only',
+            quantity: 10,
+            chargedAmount: 0,
+            walletDeducted: 0,
+            creditUsedAmount: 0,
+        });
+
+        const results = await Promise.all([
+            refundFailedOrder(order),
+            refundFailedOrder(order),
+            refundFailedOrder(order),
+        ]);
+
+        expect(results.filter(Boolean)).toHaveLength(1);
+
+        const fresh = await User.findById(customer._id);
+
+        expect(fresh.quantityUsed).toBe(20);
+        expect(fresh.walletBalance).toBe(200);
+
+        expect((await Order.findById(order._id)).refunded)
+            .toBe(true);
+
+        expect(await WalletTransaction.countDocuments({
+            reference: order._id,
+            type: 'REFUND',
+        })).toBe(0);
+    });
+
+    it('rolls back refund when quota cannot be reconciled', async () => {
+        const { customer } = await createCustomerWithGroup(
+            {
+                walletBalance: 200,
+                quantityLimit: 100,
+                quantityUsed: 3,
+            },
+            { billingMode: 'quantity_only' }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+            billingModeSnapshot: 'quantity_only',
+            quantity: 10,
+            chargedAmount: 0,
+            walletDeducted: 0,
+            creditUsedAmount: 0,
+        });
+
+        await expect(refundFailedOrder(order))
+            .rejects.toThrow('QUOTA_RECONCILIATION_REQUIRED');
+
+        expect((await Order.findById(order._id)).refunded)
+            .toBe(false);
+
+        const fresh = await User.findById(customer._id);
+
+        expect(fresh.quantityUsed).toBe(3);
+        expect(fresh.walletBalance).toBe(200);
+    });
+});
+
+
+describe('Quantity-only manual refund safety', () => {
+    const { processOrderRefund } = require(
+        '../modules/orders/order.service'
+    );
+
+    it('returns quota once without crediting wallet', async () => {
+        const { customer } = await createCustomerWithGroup(
+            {
+                walletBalance: 200,
+                quantityLimit: 100,
+                quantityUsed: 30,
+            },
+            { billingMode: 'quantity_only' }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+            billingModeSnapshot: 'quantity_only',
+            quantity: 10,
+            chargedAmount: 0,
+            walletDeducted: 0,
+        });
+
+        await processOrderRefund(order._id, 0);
+
+        const fresh = await User.findById(customer._id);
+
+        expect(fresh.quantityUsed).toBe(20);
+        expect(fresh.walletBalance).toBe(200);
+        expect((await Order.findById(order._id)).refunded).toBe(true);
+    });
+
+    it('never allows quota to become negative', async () => {
+        const { customer } = await createCustomerWithGroup(
+            {
+                walletBalance: 200,
+                quantityLimit: 100,
+                quantityUsed: 3,
+            },
+            { billingMode: 'quantity_only' }
+        );
+
+        const order = await makeOrderDoc(customer._id, {
+            status: ORDER_STATUS.FAILED,
+            billingModeSnapshot: 'quantity_only',
+            quantity: 10,
+            chargedAmount: 0,
+            walletDeducted: 0,
+        });
+
+        await expect(processOrderRefund(order._id, 0))
+            .rejects.toMatchObject({
+                code: 'QUOTA_RECONCILIATION_REQUIRED',
+            });
+
+        expect((await User.findById(customer._id)).quantityUsed).toBe(3);
+        expect((await Order.findById(order._id)).refunded).toBe(false);
+    });
+});

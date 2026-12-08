@@ -136,6 +136,13 @@ const orderSchema = new mongoose.Schema(
 
         // ── Financial Split Tracking ─────────────────────────────────────────
 
+        billingModeSnapshot: {
+            type: String,
+            enum: ['quantity_only'],
+            default: null,
+            immutable: true,
+        },
+
         walletDeducted: {
             type: Number,
             required: true,

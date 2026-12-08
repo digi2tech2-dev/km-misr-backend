@@ -662,6 +662,7 @@ const _attemptCreateOrder = async (
                 productId: product._id,
                 orderNumber,
                 quantity: qty,
+                billingModeSnapshot: 'quantity_only',
                 basePriceSnapshot: '0',
                 markupPercentageSnapshot: 0,
                 finalPriceCharged: '0',
@@ -1284,12 +1285,18 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
 
         // ── Quantity-Only Billing: quantity refund instead of wallet ──────
         const isQuantityOnlyCandidate = chargedAmount <= 0 && order.quantity > 0;
-        const refundUserGroup = isQuantityOnlyCandidate
+        const isQuantityOnlySnapshot =
+            order.billingModeSnapshot === 'quantity_only';
+
+        const refundUserGroup = !isQuantityOnlySnapshot && isQuantityOnlyCandidate
             ? await Group.findById(
                   (await User.findById(order.userId).select('groupId').session(session || null))?.groupId
               ).select('billingMode').session(session || null)
             : null;
-        const isQuantityOnlyRefund = refundUserGroup?.billingMode === 'quantity_only';
+
+        const isQuantityOnlyRefund =
+            isQuantityOnlySnapshot ||
+            refundUserGroup?.billingMode === 'quantity_only';
 
         if (chargedAmount <= 0 && !isQuantityOnlyRefund) {
             throw new BusinessRuleError(
@@ -1327,12 +1334,29 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
 
         if (isQuantityOnlyRefund) {
             // Quantity refund: decrement quantityUsed by the appropriate amount
-            const qtyToReturn = isPartial ? remainsCount : order.quantity;
-            const decOp = { $inc: { quantityUsed: -qtyToReturn } };
-            if (session) {
-                await User.findByIdAndUpdate(order.userId, decOp, { session });
-            } else {
-                await User.findByIdAndUpdate(order.userId, decOp);
+            const qtyToReturn = isPartial ? remainsCount : Number(order.quantity);
+
+            if (!Number.isSafeInteger(qtyToReturn) || qtyToReturn <= 0) {
+                throw new BusinessRuleError(
+                    'Invalid quantity refund amount.',
+                    'INVALID_REFUND_QUANTITY'
+                );
+            }
+
+            const quotaUpdated = await User.findOneAndUpdate(
+                {
+                    _id: order.userId,
+                    quantityUsed: { $gte: qtyToReturn },
+                },
+                { $inc: { quantityUsed: -qtyToReturn } },
+                session ? { session, new: true } : { new: true }
+            );
+
+            if (!quotaUpdated) {
+                throw new BusinessRuleError(
+                    'Quantity quota cannot be reconciled safely.',
+                    'QUOTA_RECONCILIATION_REQUIRED'
+                );
             }
         } else {
             // ── Atomic wallet refund ─────────────────────────────────────────

@@ -83,6 +83,33 @@ const refundFailedOrder = async (order) => {
 
             order = swapped;
 
+        if (order.billingModeSnapshot === 'quantity_only') {
+            const quantity = Number(order.quantity);
+
+            if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+                throw new Error('INVALID_REFUND_QUANTITY');
+            }
+
+            const updated = await mongoose.model('User').findOneAndUpdate(
+                {
+                    _id: order.userId,
+                    quantityUsed: { $gte: quantity },
+                },
+                { $inc: { quantityUsed: -quantity } },
+                { session, new: true }
+            );
+
+            if (!updated) {
+                throw new Error('QUOTA_RECONCILIATION_REQUIRED');
+            }
+
+            refundWallet = 0;
+            refundCredit = 0;
+            totalRefund = 0;
+            refundApplied = true;
+            return;
+        }
+
         // ── Use the EXACT amounts originally deducted ────────────────────
         // NEVER do a live currency conversion. Exchange rates fluctuate.
         // The user must receive back exactly what was taken from their wallet.
@@ -146,7 +173,7 @@ const refundFailedOrder = async (order) => {
             },
         });
 
-        createAuditLog({
+        if (totalRefund > 0) createAuditLog({
             actorId: order.userId,
             actorRole: ACTOR_ROLES.SYSTEM,
             action: WALLET_ACTIONS.CREDIT,
@@ -202,6 +229,25 @@ const { Product } = require('../products/product.model');
  * @returns {Promise<{ order: Order, placed: boolean, refunded: boolean }>}
  */
 const executeOrder = async (orderId, provider = null, auditContext = null) => {
+
+    const updateActiveOrder = async (update, options = {}) => {
+        const updated = await Order.findOneAndUpdate(
+            {
+                _id: orderId,
+                status: ORDER_STATUS.PROCESSING,
+                refunded: false,
+            },
+            update,
+            { ...options, new: true }
+        );
+
+        if (!updated) {
+            throw new Error('ORDER_STATE_CHANGED');
+        }
+
+        return updated;
+    };
+
     // ─── TOP-LEVEL CRASH GUARD ─────────────────────────────────────────────
     // Wraps the entire function so ANY crash (parsing, DB, provider resolution)
     // marks the order FAILED + refund instead of leaving it stuck in PROCESSING.
@@ -251,23 +297,7 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
         return { order, placed: false, refunded: false };
     }
 
-    const updateActiveOrder = async (update, options = {}) => {
-        const updated = await Order.findOneAndUpdate(
-            {
-                _id: orderId,
-                status: ORDER_STATUS.PROCESSING,
-                refunded: false,
-            },
-            update,
-            { ...options, new: true }
-        );
 
-        if (!updated) {
-            throw new Error('ORDER_STATE_CHANGED');
-        }
-
-        return updated;
-    };
 
     const actorId = auditContext?.actorId ?? order.userId;
     const actorRole = auditContext?.actorRole ?? ACTOR_ROLES.SYSTEM;
@@ -647,7 +677,14 @@ const executeOrder = async (orderId, provider = null, auditContext = null) => {
             dispatched?.providerPlacementAttemptedAt
         ) {
             if (dispatched.status === ORDER_STATUS.PROCESSING) {
-                await updateActiveOrder({ $set: { status: ORDER_STATUS.MANUAL_REVIEW } });
+                await Order.findOneAndUpdate(
+                    {
+                        _id: orderId,
+                        status: ORDER_STATUS.PROCESSING,
+                        refunded: false,
+                    },
+                    { $set: { status: ORDER_STATUS.MANUAL_REVIEW } }
+                );
             }
             return { order: dispatched, placed: false, refunded: false };
         }
