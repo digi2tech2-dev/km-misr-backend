@@ -136,6 +136,30 @@ const _startTwoFactorChallenge = async (user, method = 'email') => {
     return { requires2FA: true, tempToken, email: user.email };
 };
 
+/**
+ * Customers receive a normal session after their credentials are verified.
+ * Administrative roles must complete the email OTP challenge before a session is issued.
+ */
+const _completeLogin = async (user, agent, method) => {
+    // Fail closed: only CUSTOMER may bypass OTP; every other role must pass
+    // the privileged challenge (and verify2FA separately allowlists admin roles).
+    if (user.role !== ROLES.CUSTOMER) {
+        return _startTwoFactorChallenge(user, method);
+    }
+
+    const sessionResult = await require('./session.service').createSession(user, agent);
+    createAuditLog({
+        actorId: user._id,
+        actorRole: ACTOR_ROLES[user.role] ?? user.role,
+        action: USER_ACTIONS.LOGIN_SUCCESS,
+        entityType: ENTITY_TYPES.USER,
+        entityId: user._id,
+        metadata: { email: user.email, twoFactorNotRequired: true, method },
+    });
+
+    return { ...sessionResult, user: user.toSafeObject() };
+};
+
 const _normalizeCountry = (country) => {
     const value = String(country || '').trim().toUpperCase();
     if (!value) return null;
@@ -379,8 +403,8 @@ const login = async ({ email, password }, agent) => {
         };
     }
 
-    // ── Gate 4: Two-Factor Authentication ─────────────────────────────────────
-    return _startTwoFactorChallenge(user, 'email-password');
+    // ── Gate 4: Role-based authentication ──────────────────────────────────────
+    return _completeLogin(user, agent, 'email-password');
 };
 
 // ─── verifyEmail ──────────────────────────────────────────────────────────────
@@ -570,7 +594,7 @@ const loginWithGoogle = async (user, agent) => {
         };
     }
 
-    return _startTwoFactorChallenge(user, 'google');
+    return _completeLogin(user, agent, 'google');
 };
 
 const completeGoogleProfile = async ({ completionToken, country, currency, phone }, agent) => {
@@ -618,7 +642,7 @@ const completeGoogleProfile = async ({ completionToken, country, currency, phone
     user.profileCompletionTokenExpires = null;
     await user.save();
 
-    return _startTwoFactorChallenge(user, user.googleId ? 'google-profile-completion' : 'email-profile-completion');
+    return _completeLogin(user, agent, user.googleId ? 'google-profile-completion' : 'email-profile-completion');
 };
 
 // ─── generate2FASecret ────────────────────────────────────────────────────────
@@ -696,6 +720,7 @@ const verify2FA = async (tempToken, code, agent) => {
 
     const filter = {
         _id: decoded.id,
+        role: { $in: [ROLES.ADMIN, ROLES.SUPERVISOR] },
         status: USER_STATUS.ACTIVE,
         deletedAt: null,
         twoFactorChallengeId: decoded.challengeId,

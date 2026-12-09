@@ -7,7 +7,7 @@ const { AdminSession, activeSession } = require('../modules/auth/adminSession');
 const sessions = require('../modules/auth/session.service');
 const http = require('../modules/auth/session.http');
 const { User } = require('../modules/users/user.model');
-const { connectTestDB, disconnectTestDB, clearCollections, createCustomer: factoryCustomer, createGroup } = require('./testHelpers');
+const { connectTestDB, disconnectTestDB, clearCollections, createCustomer: factoryCustomer, createAdmin, createGroup } = require('./testHelpers');
 const createCustomer = async (overrides = {}) => factoryCustomer({ groupId: (await createGroup())._id,
     phone: '+201012345678', country: 'EG', currency: 'EGP', ...overrides });
 const DAY = 86400000;
@@ -35,6 +35,26 @@ test('access expires after 15 minutes; database contains only refresh hashes', a
     const stored = await AdminSession.findById(claims.sid).select('+refreshHash');
     expect(stored.refreshHash).toMatch(/^[a-f0-9]{64}$/);
     expect(JSON.stringify(stored)).not.toContain(result.refresh);
+});
+
+test('OAuth callback stages customer session cookies and returns the access token once', async () => {
+    const user = await createCustomer();
+    const session = await sessions.createSession(user, 'google-agent');
+    const res = responseMock();
+
+    await http.stageOAuth(res, { ...session, user: user.toSafeObject() });
+
+    const cookies = new Map(res.cookie.mock.calls.map(([name, value]) => [name, value]));
+    expect(cookies.has('__Secure-km-refresh')).toBe(true);
+    expect(cookies.has('__Secure-km-csrf')).toBe(true);
+    expect(cookies.has('__Secure-km-oauth')).toBe(true);
+
+    const consumeRes = responseMock();
+    const result = await http.consumeOAuth({ headers: {
+        cookie: `__Secure-km-oauth=${encodeURIComponent(cookies.get('__Secure-km-oauth'))}`,
+    } }, consumeRes);
+    expect(result.token).toBe(session.token);
+    expect(result.user.email).toBe(user.email);
 });
 
 test('rotation rejects reuse and revokes only the affected session', async () => {
@@ -121,51 +141,182 @@ test('Google callback result uses a one-time HttpOnly cookie without a session b
     expect(await AdminSession.countDocuments()).toBe(0);
 });
 
-test.each(['CUSTOMER', 'ADMIN', 'SUPERVISOR'])('Google sign-in enforces MFA before creating a %s session', async role => {
+
+test.each(['ADMIN', 'SUPERVISOR'])(
+    'Google sign-in enforces MFA before creating a %s session',
+    async role => {
+        const auth = require('../modules/auth/auth.service');
+        const email = require('../services/email.service');
+        const spy = jest.spyOn(email, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
+        try {
+            const user = await createCustomer({
+                role,
+                googleId: `google-${role}`,
+            });
+
+            const challenge = await auth.loginWithGoogle(user);
+
+            expect(challenge.requires2FA).toBe(true);
+            expect(challenge.refresh).toBeUndefined();
+            expect(await AdminSession.countDocuments()).toBe(0);
+
+            const claims = jwt.decode(challenge.tempToken);
+            expect(claims.exp - claims.iat).toBe(300);
+
+            await expect(
+                auth.verify2FA(challenge.tempToken, 'invalid')
+            ).rejects.toThrow();
+
+            const result = await auth.verify2FA(
+                challenge.tempToken,
+                spy.mock.calls[0][1]
+            );
+
+            expect(result.refresh).toBeTruthy();
+            expect(await activeSession(user._id, result.session._id)).toBeTruthy();
+        } finally {
+            spy.mockRestore();
+        }
+    }
+);
+
+test('Google CUSTOMER login creates a session without OTP', async () => {
     const auth = require('../modules/auth/auth.service');
     const email = require('../services/email.service');
     const spy = jest.spyOn(email, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
     try {
-        const user = await createCustomer({ role, googleId: `google-${role}` });
-        const challenge = await auth.loginWithGoogle(user);
-        expect(challenge.requires2FA).toBe(true);
-        expect(challenge.refresh).toBeUndefined();
-        expect(await AdminSession.countDocuments()).toBe(0);
-        const claims = jwt.decode(challenge.tempToken);
-        expect(claims.exp - claims.iat).toBe(300);
-        await expect(auth.verify2FA(challenge.tempToken, 'invalid')).rejects.toThrow();
-        const result = await auth.verify2FA(challenge.tempToken, spy.mock.calls[0][1]);
+        const user = await createCustomer({
+            googleId: 'google-customer-no-otp',
+        });
+
+        const result = await auth.loginWithGoogle(user);
+
+        expect(result.requires2FA).toBeUndefined();
+        expect(result.tempToken).toBeUndefined();
+        expect(result.token).toBeTruthy();
         expect(result.refresh).toBeTruthy();
+        expect(result.user.role).toBe('CUSTOMER');
+        expect(spy).not.toHaveBeenCalled();
+        expect(await AdminSession.countDocuments()).toBe(1);
         expect(await activeSession(user._id, result.session._id)).toBeTruthy();
-    } finally { spy.mockRestore(); }
+    } finally {
+        spy.mockRestore();
+    }
 });
 
-test('Native Google uses the same MFA exchange and sets refresh only as a cookie', async () => {
+
+test('Native Google CUSTOMER login bypasses OTP and sets refresh only as a cookie', async () => {
     const native = require('../modules/auth/nativeGoogle.service');
     const google = require('../modules/auth/googleOAuth.service');
     const controller = require('../modules/auth/auth.controller');
     const email = require('../services/email.service');
     const spy = jest.spyOn(email, 'sendTwoFactorOtpEmail').mockResolvedValue();
-    const user = await createCustomer({ googleId: 'native-google' });
-    native.verifyNativeGoogleIdToken.mockResolvedValue({ id: 'native-google' });
+
+    const user = await createCustomer({ googleId: 'native-google-customer' });
+    native.verifyNativeGoogleIdToken.mockResolvedValue({ id: 'native-google-customer' });
     google.resolveGoogleUser.mockResolvedValue({ user });
+
     const invoke = (handler, body) => new Promise((resolve, reject) => {
-        const res = { set: jest.fn(), cookie: jest.fn(), status: jest.fn().mockReturnThis(),
-            json: response => resolve({ response, res }) };
+        const res = {
+            set: jest.fn(),
+            cookie: jest.fn(),
+            status: jest.fn().mockReturnThis(),
+            json: response => resolve({ response, res }),
+        };
         handler({ body, get: () => 'native-agent' }, res, reject);
     });
+
     try {
-        const first = await invoke(controller.nativeGoogleLogin, { idToken: 'verified-native-id-token' });
+        const first = await invoke(controller.nativeGoogleLogin, {
+            idToken: 'verified-native-id-token',
+        });
+
+        expect(first.response.data.requires2FA).toBeUndefined();
+        expect(first.response.data.token).toBeTruthy();
+        expect(first.response.data.refresh).toBeUndefined();
+        expect(first.response.data.refreshToken).toBeUndefined();
+
+        expect(first.res.cookie).toHaveBeenCalledWith(
+            '__Secure-km-refresh',
+            expect.any(String),
+            expect.objectContaining({
+                httpOnly: true,
+                secure: true,
+                sameSite: 'lax',
+            })
+        );
+
+        expect(spy).not.toHaveBeenCalled();
+        expect(await AdminSession.countDocuments()).toBe(1);
+    } finally {
+        spy.mockRestore();
+    }
+});
+
+test('Native Google ADMIN login still requires OTP before issuing a session', async () => {
+    const native = require('../modules/auth/nativeGoogle.service');
+    const google = require('../modules/auth/googleOAuth.service');
+    const controller = require('../modules/auth/auth.controller');
+    const email = require('../services/email.service');
+    const spy = jest.spyOn(email, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
+    const user = await createAdmin({
+        googleId: 'native-google-admin',
+        country: 'EG',
+        currency: 'EGP',
+        phone: '+201012345678',
+        profileCompletedAt: new Date(),
+    });
+
+    native.verifyNativeGoogleIdToken.mockResolvedValue({ id: 'native-google-admin' });
+    google.resolveGoogleUser.mockResolvedValue({ user });
+
+    const invoke = (handler, body) => new Promise((resolve, reject) => {
+        const res = {
+            set: jest.fn(),
+            cookie: jest.fn(),
+            status: jest.fn().mockReturnThis(),
+            json: response => resolve({ response, res }),
+        };
+        handler({ body, get: () => 'native-agent' }, res, reject);
+    });
+
+    try {
+        const first = await invoke(controller.nativeGoogleLogin, {
+            idToken: 'verified-native-admin-id-token',
+        });
+
         expect(first.response.data.requires2FA).toBe(true);
+        expect(first.response.data.tempToken).toBeTruthy();
         expect(first.res.cookie).not.toHaveBeenCalled();
         expect(await AdminSession.countDocuments()).toBe(0);
-        const verified = await invoke(controller.verify2FA, { tempToken: first.response.data.tempToken, code: spy.mock.calls[0][1] });
+        expect(spy).toHaveBeenCalledTimes(1);
+
+        const verified = await invoke(controller.verify2FA, {
+            tempToken: first.response.data.tempToken,
+            code: spy.mock.calls[0][1],
+        });
+
         expect(verified.response.data.token).toBeTruthy();
         expect(verified.response.data.refresh).toBeUndefined();
         expect(verified.response.data.refreshToken).toBeUndefined();
-        expect(verified.res.cookie).toHaveBeenCalledWith('__Secure-km-refresh', expect.any(String),
-            expect.objectContaining({ httpOnly: true, secure: true, sameSite: 'lax' }));
-    } finally { spy.mockRestore(); }
+
+        expect(verified.res.cookie).toHaveBeenCalledWith(
+            '__Secure-km-refresh',
+            expect.any(String),
+            expect.objectContaining({
+                httpOnly: true,
+                secure: true,
+                sameSite: 'lax',
+            })
+        );
+
+        expect(await AdminSession.countDocuments()).toBe(1);
+    } finally {
+        spy.mockRestore();
+    }
 });
 
 test('refresh CSRF requires both a trusted Origin and a session-bound token', async () => {

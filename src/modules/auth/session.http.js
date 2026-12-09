@@ -77,12 +77,28 @@ function attach(res, result) {
     return publicResult;
 }
 async function stageOAuth(res, result) {
+    // Customer Google sign-ins now receive a full session immediately; persist its
+    // refresh/CSRF cookies before staging the one-time OAuth result for the frontend.
+    const publicResult = result.refresh ? attach(res, result) : result;
+    const user = result.user ? {
+        id: String(result.user._id || result.user.id || ''),
+        _id: String(result.user._id || result.user.id || ''),
+        name: result.user.name,
+        email: result.user.email,
+        role: result.user.role,
+        status: result.user.status,
+        country: result.user.country,
+        currency: result.user.currency,
+        phone: result.user.phone,
+        profileCompletionRequired: Boolean(result.user.profileCompletionRequired),
+    } : undefined;
     const nonce = crypto.randomBytes(32).toString('hex');
     await Nonce.create({ nonce: crypto.createHash('sha256').update(nonce).digest('hex'), expiresAt: new Date(Date.now() + 300000) });
     const payload = { purpose: 'oauth-result', nonce, result: {
+        token: publicResult.token,
         requires2FA: result.requires2FA, tempToken: result.tempToken, email: result.email,
         status: result.status || (result.user?.status === 'PENDING' ? 'pending' : undefined), completionToken: result.completionToken,
-        user: result.user ? { country: result.user.country, currency: result.user.currency } : undefined,
+        user,
     } };
     res.cookie(OAUTH, jwt.sign(payload, config.jwt.secret, { expiresIn: '5m' }), { ...options, maxAge: 300000 });
 }
