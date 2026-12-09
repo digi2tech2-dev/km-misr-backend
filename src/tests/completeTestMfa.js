@@ -10,6 +10,18 @@ module.exports = async (start) => {
     try {
         const challenge = await start();
 
+        // Customers receive a normal session without OTP.
+        // Every privileged role must still complete OTP.
+        if (challenge.user?.role === 'CUSTOMER') {
+            expect(challenge.requires2FA).not.toBe(true);
+            expect(challenge.tempToken).toBeUndefined();
+            expect(challenge.token).toBeDefined();
+            expect(challenge.refresh).toBeDefined();
+            expect(challenge.session).toBeDefined();
+            expect(spy).not.toHaveBeenCalled();
+            return challenge;
+        }
+
         expect(challenge.requires2FA).toBe(true);
         expect(challenge.token).toBeUndefined();
         expect(spy).toHaveBeenCalledTimes(1);
