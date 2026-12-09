@@ -13,10 +13,13 @@
 
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
+const config = require('../config/config');
 const { User, USER_STATUS } = require('../modules/users/user.model');
 const {
     register,
     login,
+    loginWithGoogle,
     verifyEmail,
     resendVerification,
     generate2FASecret,
@@ -30,6 +33,8 @@ const {
     clearCollections,
     createGroup,
     createCustomer,
+    createAdmin,
+    ROLES,
 } = require('./testHelpers');
 
 // ─── Lifecycle ────────────────────────────────────────────────────────────────
@@ -326,7 +331,7 @@ describe('[4] Login gates', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('[5] Login success', () => {
-    it('issues a JWT only after mandatory email OTP verification', async () => {
+    it('issues a customer session immediately without sending an OTP', async () => {
         const group = await createGroup({ name: 'Success', percentage: 0 });
         const user = await createCustomer({
             groupId: group._id,
@@ -335,22 +340,52 @@ describe('[5] Login success', () => {
             phone: '+12025550102',
         });
 
-        // Re-set password via the model's pre-save hook
         const raw = 'ThePassword@1';
         const fresh = await User.findById(user._id);
         fresh.password = raw;
         await fresh.save();
 
         const sendSpy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
-        const challenge = await login({ email: user.email, password: raw });
-        expect(challenge.requires2FA).toBe(true);
-        expect(challenge.token).toBeUndefined();
-        const result = await verify2FA(challenge.tempToken, sendSpy.mock.calls[0][1]);
-        sendSpy.mockRestore();
+        const result = await login({ email: user.email, password: raw }, 'test-agent');
+
+        expect(result.requires2FA).toBeUndefined();
         expect(result.token).toBeDefined();
-        expect(typeof result.token).toBe('string');
-        expect(result.token.split('.')).toHaveLength(3);   // JWT has 3 parts
+        expect(result.token.split('.')).toHaveLength(3);
         expect(result.user.password).toBeUndefined();
+        expect(sendSpy).not.toHaveBeenCalled();
+        expect(jwt.verify(result.token, config.jwt.secret).mfa).toBe(true);
+        sendSpy.mockRestore();
+    });
+
+    it.each([ROLES.ADMIN, ROLES.SUPERVISOR])('%s must complete OTP before receiving a session', async (role) => {
+        const user = await createAdmin({ role, password: 'AdminPass@1' });
+        const sendSpy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
+        const challenge = await login({ email: user.email, password: 'AdminPass@1' }, 'admin-agent');
+
+        expect(challenge.requires2FA).toBe(true);
+        expect(challenge.tempToken).toBeDefined();
+        expect(challenge.token).toBeUndefined();
+        expect(sendSpy).toHaveBeenCalledTimes(1);
+
+        const result = await verify2FA(challenge.tempToken, sendSpy.mock.calls[0][1], 'admin-agent');
+        expect(result.token).toBeDefined();
+        expect(result.user.role).toBe(role);
+        sendSpy.mockRestore();
+    });
+
+    it('does not require OTP for customer Google sign-in', async () => {
+        const group = await createGroup({ name: 'GoogleCustomer', percentage: 0 });
+        const user = await createCustomer({ groupId: group._id, googleId: 'google-customer-otp-disabled' });
+        const sendSpy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
+        const result = await loginWithGoogle(user, 'google-agent');
+
+        expect(result.requires2FA).toBeUndefined();
+        expect(result.token).toBeDefined();
+        expect(result.user.role).toBe(ROLES.CUSTOMER);
+        expect(sendSpy).not.toHaveBeenCalled();
+        sendSpy.mockRestore();
     });
 });
 
@@ -365,13 +400,12 @@ describe('[6] Email OTP 2FA', () => {
         jest.restoreAllMocks();
     });
 
-    const createVerifiedUserWithPassword = async () => {
-        const group = await createGroup({ name: `TwoFactor-${Date.now()}`, percentage: 0 });
-        const user = await createCustomer({
-            groupId: group._id,
+    const createVerifiedUserWithPassword = async (role = ROLES.ADMIN) => {
+        const user = await createAdmin({
+            role,
             status: USER_STATUS.ACTIVE,
             verified: true,
-            phone: '+12025550102',
+            password,
         });
 
         const fresh = await User.findById(user._id);
@@ -396,6 +430,24 @@ describe('[6] Email OTP 2FA', () => {
 
         await expect(enable2FA(user._id, '123456'))
             .rejects.toMatchObject({ code: 'MFA_REQUIRED' });
+    });
+
+    it('rejects OTP verification challenges for customer accounts', async () => {
+        const group = await createGroup({ name: 'CustomerNoOtp', percentage: 0 });
+        const customer = await createCustomer({ groupId: group._id, status: USER_STATUS.ACTIVE, verified: true });
+        const challengeId = crypto.randomBytes(32).toString('hex');
+        const code = '123456';
+        const otpHash = crypto.createHmac('sha256', config.jwt.secret).update(code).digest('hex');
+        await User.updateOne({ _id: customer._id }, { $set: {
+            twoFactorOtp: otpHash,
+            twoFactorOtpExpires: new Date(Date.now() + 5 * 60 * 1000),
+            twoFactorChallengeId: challengeId,
+            twoFactorAttempts: 0,
+        } });
+        const tempToken = jwt.sign({ id: customer._id, purpose: '2fa-pending', challengeId,
+            authVersion: customer.authVersion ?? 0 }, config.jwt.secret, { expiresIn: '5m' });
+
+        await expect(verify2FA(tempToken, code)).rejects.toMatchObject({ code: 'AUTHENTICATION_ERROR' });
     });
 
     it('login sends an email OTP, stores only its hash, and returns a temp token', async () => {
