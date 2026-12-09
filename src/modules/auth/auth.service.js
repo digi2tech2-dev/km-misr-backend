@@ -141,7 +141,9 @@ const _startTwoFactorChallenge = async (user, method = 'email') => {
  * Administrative roles must complete the email OTP challenge before a session is issued.
  */
 const _completeLogin = async (user, agent, method) => {
-    if ([ROLES.ADMIN, ROLES.SUPERVISOR].includes(user.role)) {
+    // Fail closed: only CUSTOMER may bypass OTP; every other role must pass
+    // the privileged challenge (and verify2FA separately allowlists admin roles).
+    if (user.role !== ROLES.CUSTOMER) {
         return _startTwoFactorChallenge(user, method);
     }
 
