@@ -38,7 +38,7 @@ const validate = require('../../shared/middlewares/validate');
 const authenticate = require('../../shared/middlewares/authenticate');
 const { body } = require('express-validator');
 const config = require('../../config/config');
-const { authLimiter } = require('../../shared/middlewares/rateLimiter');
+const { authLimiter, sessionLimiter } = require('../../shared/middlewares/rateLimiter');
 const {
     createGoogleOAuthState,
     consumeGoogleOAuthState,
@@ -131,9 +131,9 @@ router.post('/register', authLimiter, registerValidation, validate, authControll
  */
 router.post('/login', authLimiter, loginValidation, validate, authController.login);
 const { protect: protectSession, protectOrigin, csrf } = require('./session.http');
-router.post('/csrf', authLimiter, protectOrigin, csrf);
-router.post('/refresh', authLimiter, protectSession, authController.refresh);
-router.post('/logout', protectSession, authController.logout);
+router.post('/csrf', protectOrigin, sessionLimiter, csrf);
+router.post('/refresh', protectSession, sessionLimiter, authController.refresh);
+router.post('/logout', protectSession, sessionLimiter, authController.logout);
 router.post('/google/result', authLimiter, protectOrigin, authController.oauthResult);
 
 // ─── Email Verification ───────────────────────────────────────────────────────
