@@ -358,7 +358,8 @@ describe('[5] Login success', () => {
     });
 
     it.each([ROLES.ADMIN, ROLES.SUPERVISOR])('%s must complete OTP before receiving a session', async (role) => {
-        const user = await createAdmin({ role, password: 'AdminPass@1' });
+        const user = await createAdmin({ role, password: 'AdminPass@1', phone: '+12025550124',
+            country: 'US', currency: 'USD', profileCompletedAt: new Date() });
         const sendSpy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
 
         const challenge = await login({ email: user.email, password: 'AdminPass@1' }, 'admin-agent');
@@ -376,7 +377,8 @@ describe('[5] Login success', () => {
 
     it('keeps OTP mandatory for admin and supervisor Google sign-in', async () => {
         for (const role of [ROLES.ADMIN, ROLES.SUPERVISOR]) {
-            const user = await createAdmin({ role, googleId: `google-${role.toLowerCase()}-otp-required` });
+            const user = await createAdmin({ role, googleId: `google-${role.toLowerCase()}-otp-required`,
+                phone: '+12025550125', country: 'US', currency: 'USD', profileCompletedAt: new Date() });
             const sendSpy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
 
             const result = await loginWithGoogle(user, 'google-admin-agent');
@@ -421,6 +423,10 @@ describe('[6] Email OTP 2FA', () => {
             status: USER_STATUS.ACTIVE,
             verified: true,
             password,
+            phone: '+12025550126',
+            country: 'US',
+            currency: 'USD',
+            profileCompletedAt: new Date(),
         });
 
         const fresh = await User.findById(user._id);
