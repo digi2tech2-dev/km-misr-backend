@@ -37,6 +37,26 @@ test('access expires after 15 minutes; database contains only refresh hashes', a
     expect(JSON.stringify(stored)).not.toContain(result.refresh);
 });
 
+test('OAuth callback stages customer session cookies and returns the access token once', async () => {
+    const user = await createCustomer();
+    const session = await sessions.createSession(user, 'google-agent');
+    const res = responseMock();
+
+    await http.stageOAuth(res, { ...session, user: user.toSafeObject() });
+
+    const cookies = new Map(res.cookie.mock.calls.map(([name, value]) => [name, value]));
+    expect(cookies.has('__Secure-km-refresh')).toBe(true);
+    expect(cookies.has('__Secure-km-csrf')).toBe(true);
+    expect(cookies.has('__Secure-km-oauth')).toBe(true);
+
+    const consumeRes = responseMock();
+    const result = await http.consumeOAuth({ headers: {
+        cookie: `__Secure-km-oauth=${encodeURIComponent(cookies.get('__Secure-km-oauth'))}`,
+    } }, consumeRes);
+    expect(result.token).toBe(session.token);
+    expect(result.user.email).toBe(user.email);
+});
+
 test('rotation rejects reuse and revokes only the affected session', async () => {
     const user = await createCustomer();
     const first = await sessions.createSession(user);
