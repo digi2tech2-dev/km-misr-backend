@@ -61,6 +61,21 @@ const authLimiter = rateLimit({
     },
 });
 
+// Session lifecycle traffic is frequent and often shares carrier/NAT IPs.
+// Keep it separate from credential-attempt throttling to avoid blocking
+// legitimate refresh and logout requests for unrelated customers.
+const sessionLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        code: 'SESSION_RATE_LIMIT_EXCEEDED',
+        message: 'Too many session requests. Please try again later.',
+    },
+});
+
 // ── Wallet Mutation Rate Limiter ──────────────────────────────────────────────
 
 const walletLimiter = rateLimit({
@@ -95,6 +110,7 @@ module.exports = {
     compatApiLimiter,
     compatRateLimitHandler,
     authLimiter,
+    sessionLimiter,
     walletLimiter,
     passwordChangeLimiter,
 };
