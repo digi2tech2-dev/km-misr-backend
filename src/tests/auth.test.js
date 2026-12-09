@@ -374,9 +374,24 @@ describe('[5] Login success', () => {
         sendSpy.mockRestore();
     });
 
+    it('keeps OTP mandatory for admin and supervisor Google sign-in', async () => {
+        for (const role of [ROLES.ADMIN, ROLES.SUPERVISOR]) {
+            const user = await createAdmin({ role, googleId: `google-${role.toLowerCase()}-otp-required` });
+            const sendSpy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
+
+            const result = await loginWithGoogle(user, 'google-admin-agent');
+
+            expect(result.requires2FA).toBe(true);
+            expect(result.token).toBeUndefined();
+            expect(sendSpy).toHaveBeenCalledTimes(1);
+            sendSpy.mockRestore();
+        }
+    });
+
     it('does not require OTP for customer Google sign-in', async () => {
         const group = await createGroup({ name: 'GoogleCustomer', percentage: 0 });
-        const user = await createCustomer({ groupId: group._id, googleId: 'google-customer-otp-disabled' });
+        const user = await createCustomer({ groupId: group._id, googleId: 'google-customer-otp-disabled',
+            phone: '+12025550123', country: 'US', currency: 'USD', profileCompletedAt: new Date() });
         const sendSpy = jest.spyOn(emailService, 'sendTwoFactorOtpEmail').mockResolvedValue();
 
         const result = await loginWithGoogle(user, 'google-agent');
